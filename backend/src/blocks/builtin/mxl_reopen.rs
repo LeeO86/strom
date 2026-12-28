@@ -27,9 +27,9 @@ const SILENT_AFTER: Duration = Duration::from_secs(1);
 /// A flow is live when its newest grain is at most this old.
 const LIVE_NS: i128 = 500_000_000;
 /// Longest pause between two attempts that bring no picture or sound.
-const MAX_PAUSE: Duration = Duration::from_secs(2);
-/// The same when an element behind the input refuses the data.
-const MAX_PAUSE_REFUSED: Duration = Duration::from_secs(30);
+const MAX_PAUSE: Duration = Duration::from_secs(30);
+/// An input that ran for this long starts with a short pause again.
+const PROVEN_AFTER: Duration = Duration::from_secs(2);
 
 /// What the pad probe tells the watch thread.
 #[derive(Default)]
@@ -128,7 +128,7 @@ fn watch_loop(
                 crate::api::platform::MXL_INPUT_REOPENS.fetch_add(1, Ordering::Relaxed);
             }
             // A few buffers before the next error are not a success.
-            if !ended && last_open.elapsed() > MAX_PAUSE {
+            if !ended && last_open.elapsed() > PROVEN_AFTER {
                 pause = POLL;
             }
         }
@@ -141,13 +141,6 @@ fn watch_loop(
         let Some(live) = live_domain(&domain, domain_id, flow_id) else {
             continue;
         };
-        let refused = ended
-            && src.static_pad("src").is_some_and(|pad| {
-                matches!(
-                    pad.last_flow_result(),
-                    Err(gst::FlowError::NotNegotiated | gst::FlowError::Error)
-                )
-            });
         let Some(closed) = ClosedPad::new(&src, output) else {
             continue;
         };
@@ -166,11 +159,7 @@ fn watch_loop(
         unproven = true;
         last_open = Instant::now();
         last_buffer = Instant::now();
-        pause = (pause * 2).min(if refused {
-            MAX_PAUSE_REFUSED
-        } else {
-            MAX_PAUSE
-        });
+        pause = (pause * 2).min(MAX_PAUSE);
     }
 }
 
