@@ -27,7 +27,9 @@ const SILENT_AFTER: Duration = Duration::from_secs(1);
 /// A flow is live when its newest grain is at most this old.
 const LIVE_NS: i128 = 500_000_000;
 /// Longest pause between two attempts that bring no picture or sound.
-const MAX_PAUSE: Duration = Duration::from_secs(30);
+const MAX_PAUSE: Duration = Duration::from_secs(2);
+/// The same when the elements behind the input refuse the data.
+const MAX_PAUSE_REFUSED: Duration = Duration::from_secs(30);
 /// An input that ran for this long starts with a short pause again.
 const PROVEN_AFTER: Duration = Duration::from_secs(2);
 
@@ -133,7 +135,11 @@ fn watch_loop(
             }
         }
         // The flow was gone, replaced or stood still since the last buffer.
-        dead |= file_id(&domain, flow_id) != opened || !flow_is_live(&domain, flow_id);
+        let replaced = file_id(&domain, flow_id) != opened;
+        dead |= replaced || !flow_is_live(&domain, flow_id);
+        if replaced {
+            pause = POLL;
+        }
         let silent = dead && last_buffer.elapsed() >= SILENT_AFTER;
         if !(ended || silent) || last_open.elapsed() < pause {
             continue;
@@ -144,6 +150,7 @@ fn watch_loop(
         let Some(closed) = ClosedPad::new(&src, output) else {
             continue;
         };
+        let refused = ended && closed.is_refused();
         info!(
             "MXL input {}: opening flow {flow_id} again in {}",
             src.name(),
@@ -159,18 +166,24 @@ fn watch_loop(
         unproven = true;
         last_open = Instant::now();
         last_buffer = Instant::now();
-        pause = (pause * 2).min(MAX_PAUSE);
+        pause = (pause * 2).min(if refused {
+            MAX_PAUSE_REFUSED
+        } else {
+            MAX_PAUSE
+        });
     }
 }
 
-/// Playing, and the pipeline around it is not on its way to a stop.
+/// Playing, and the pipeline around it is not on its way to a stop. It is still
+/// "Paused, pending Playing" while another branch waits for its first data.
 fn is_playing(src: &gst::Element) -> bool {
-    let playing = |element: &gst::Element| {
+    let to_playing = |element: &gst::Element| {
         let (_, current, pending) = element.state(gst::ClockTime::ZERO);
-        current == gst::State::Playing && pending == gst::State::VoidPending
+        pending == gst::State::Playing
+            || (current == gst::State::Playing && pending == gst::State::VoidPending)
     };
     let parent = src.parent().and_downcast::<gst::Element>();
-    playing(src) && parent.is_some_and(|parent| playing(&parent))
+    src.current_state() == gst::State::Playing && parent.is_some_and(|parent| to_playing(&parent))
 }
 
 /// A reopen that met the stop of the pipeline can leave `src` behind in a
@@ -202,6 +215,14 @@ impl ClosedPad {
         let closed = Self(pad, probe);
         let free = idle.load(Ordering::SeqCst) && !output.in_query.load(Ordering::SeqCst);
         free.then_some(closed)
+    }
+
+    /// The queue behind the source keeps an error from below, such as a format
+    /// that its output does not take, and then refuses every event. Elements
+    /// that do not know this event pass it on.
+    fn is_refused(&self) -> bool {
+        let event = gst::event::CustomDownstream::new(gst::Structure::new_empty("strom-probe"));
+        self.0.peer().is_some_and(|peer| !peer.send_event(event))
     }
 }
 
@@ -465,6 +486,15 @@ mod tests {
 
     #[test]
     fn a_silent_input_opens_again_when_its_flow_was_replaced() {
+        replaced_flow(false);
+    }
+
+    #[test]
+    fn a_replaced_flow_opens_again_while_another_branch_waits_for_its_source() {
+        replaced_flow(true);
+    }
+
+    fn replaced_flow(other_branch_waits: bool) {
         let root = tempfile::tempdir().unwrap();
         let flow = Uuid::new_v4();
         domain(root.path(), "live", flow, 20);
@@ -480,8 +510,23 @@ mod tests {
             None
         });
         src.set_property("signal-handoffs", true);
+        if other_branch_waits {
+            let missing = gst::ElementFactory::make("fakesrc").build().unwrap();
+            missing.set_property("is-live", true);
+            missing
+                .static_pad("src")
+                .unwrap()
+                .add_probe(gst::PadProbeType::BLOCK_DOWNSTREAM, |_, _| {
+                    gst::PadProbeReturn::Ok
+                });
+            let sink = gst::ElementFactory::make("fakesink").build().unwrap();
+            pipeline.add_many([&missing, &sink]).unwrap();
+            missing.link(&sink).unwrap();
+        }
         pipeline.set_state(gst::State::Playing).unwrap();
         keep_live(root.path(), flow, Duration::from_millis(500));
+        let (_, current, _) = pipeline.state(gst::ClockTime::ZERO);
+        assert_eq!(current == gst::State::Paused, other_branch_waits);
         quiet.store(true, Ordering::Relaxed);
         // Same live flow: nothing to open again.
         keep_live(root.path(), flow, Duration::from_secs(2));
