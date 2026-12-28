@@ -30,7 +30,7 @@ Secrets (API keys, TLS private keys, database URLs) are not written to logs and 
 | `MXL_OUTPUT_DOMAIN_DIR` | unset | | This function's output domain. Created if missing |
 | `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of `NMOS_SEED` when the seed is set | | Must match an existing `domain_def.json`. A different id is an error and the file is not overwritten |
 | `MXL_HISTORY_DURATION_NS` | `200000000` | | Written to `options.json` only when that file is created |
-| `MXL_CLEANUP_ON_EXIT` | `false` | | On SIGTERM, delete only `MXL_OUTPUT_DOMAIN_DIR` |
+| `MXL_CLEANUP_ON_EXIT` | `false` | | On SIGTERM, delete only `MXL_OUTPUT_DOMAIN_DIR`. It is kept (`domain_cleanup_skipped` in the log) when its id is not the own one, another domain is inside, or another process writes to it |
 | `SHUTDOWN_TIMEOUT_S` | `10` | | Bound on stop, deregister, and domain removal |
 | `STROM_NMOS_DOMAINS` | `/dev/shm/mxl` | | Extra domain directories, comma-separated, in addition to the scan |
 

@@ -218,8 +218,11 @@ fn write_domain_def(path: &Path, id: Uuid, label: &str) -> Result<(), String> {
     .map_err(|err| format!("write {}: {err}", path.display()))
 }
 
-/// Delete this function's own output domain. Never deletes an MXL root.
-pub fn remove_output_domain(dir: &Path, scan_root: &Path) -> Result<(), String> {
+/// Delete this function's own output domain after its writers are closed.
+/// Never deletes an MXL root, a domain with another id, one that contains
+/// another domain, or one that somebody still writes to, for example a second
+/// instance with the same settings.
+pub fn remove_output_domain(dir: &Path, scan_root: &Path, own_id: Uuid) -> Result<(), String> {
     if is_mxl_root(dir) || dir == scan_root {
         return Err(format!(
             "refusing to delete {} because it is an MXL root",
@@ -229,7 +232,41 @@ pub fn remove_output_domain(dir: &Path, scan_root: &Path) -> Result<(), String> 
     if !dir.exists() {
         return Ok(());
     }
+    let skipped = if domain_id_at(dir) != Some(own_id) {
+        Some("its domain_def.json has another id or is missing")
+    } else if contains_domain(dir) {
+        Some("another domain is inside")
+    } else if has_active_writer(dir) {
+        Some("another process writes to it")
+    } else {
+        None
+    };
+    if let Some(reason) = skipped {
+        warn!(
+            "domain_cleanup_skipped: {} is kept, {reason}",
+            dir.display()
+        );
+        return Ok(());
+    }
     fs::remove_dir_all(dir).map_err(|err| format!("remove {}: {err}", dir.display()))
+}
+
+fn contains_domain(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|entry| entry.path().join("domain_def.json").exists())
+    })
+}
+
+/// MXL writers hold a shared lock on the `data` file of their flow.
+fn has_active_writer(dir: &Path) -> bool {
+    fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            fs::File::open(entry.path().join("data"))
+                .is_ok_and(|data| matches!(data.try_lock(), Err(fs::TryLockError::WouldBlock)))
+        })
+    })
 }
 
 fn is_mxl_root(dir: &Path) -> bool {
@@ -312,14 +349,47 @@ mod tests {
         let second = std::fs::read_to_string(dir.path().join("options.json")).unwrap();
         assert_eq!(first, second);
         assert!(first.contains("100"));
-        let removed = remove_output_domain(dir.path(), &dir.path().join(".."));
+        let removed = remove_output_domain(dir.path(), &dir.path().join(".."), id);
         assert!(removed.is_ok());
         assert!(!dir.path().exists());
     }
 
     #[test]
+    fn a_domain_in_use_or_of_another_owner_is_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("out");
+        let id = Uuid::new_v4();
+        ensure_output_domain(&dir, id, "Strom", 100).unwrap();
+        let remove = |id| remove_output_domain(&dir, root.path(), id).unwrap();
+
+        remove(Uuid::new_v4());
+        assert!(dir.exists(), "another id");
+
+        let inner = dir.join("inner");
+        ensure_output_domain(&inner, Uuid::new_v4(), "Other", 100).unwrap();
+        remove(id);
+        assert!(inner.exists(), "another domain inside");
+        fs::remove_dir_all(&inner).unwrap();
+
+        let flow = dir.join(format!("{}.mxl-flow", Uuid::new_v4()));
+        fs::create_dir(&flow).unwrap();
+        let writer = fs::File::create(flow.join("data")).unwrap();
+        writer.lock_shared().unwrap();
+        remove(id);
+        assert!(dir.exists(), "active writer");
+
+        drop(writer);
+        remove(id);
+        assert!(!dir.exists());
+    }
+
+    #[test]
     fn mxl_root_is_not_deleted() {
-        let err = remove_output_domain(Path::new("/Volumes/mxl"), Path::new("/Volumes/mxl"));
+        let err = remove_output_domain(
+            Path::new("/Volumes/mxl"),
+            Path::new("/Volumes/mxl"),
+            Uuid::nil(),
+        );
         assert!(err.is_err());
     }
 }

@@ -19,7 +19,7 @@ How this fork of Strom meets the media function contract. It covers what the for
 | MXL-9 | met (code) | `MXL_HISTORY_DURATION_NS`, 200 ms |
 | MXL-10 | gap | The flows depend on what the operator builds. No table of the memory needed |
 | MXL-11 | not checked | Commit size hint against the real commits |
-| MXL-12 | met (tested) | See [NMOS_MXL.md](NMOS_MXL.md), "When a source goes away". Not when the source returns with another format. A mixer can repeat the last picture |
+| MXL-12 | met (tested) | See [NMOS_MXL.md](NMOS_MXL.md), "When a source goes away". Not when the source returns with another format, nor when it is more than 500 ms away from TAI. A mixer can repeat the last picture |
 | MXL-13 | gap | Tolerated, but only `strom_mxl_input_reopens_total` counts, for all inputs together |
 | MXL-14 | not checked | |
 | MXL-15, 17 | met (code) | Pinned commit in the `Dockerfile`, image label `io.dmf.mxl.revision` |
@@ -55,8 +55,8 @@ How this fork of Strom meets the media function contract. It covers what the for
 | HLT-4 | gap | About 1200 open connections that send nothing take `/livez` away (`nofile` 1024) until they close |
 | HLT-5 | gap | `/livez` answers only after GStreamer has read its plugins. Seen: 100 s on a slow disk with an empty cache |
 | HLT-6 | met (tested: 78, 143) | 75 by code |
-| SHD-1, 4 | met (tested) | Media, DELETE, own domain, exit 143. An unreachable registry: by code |
-| SHD-2 | gap | Only `MXL_OUTPUT_DOMAIN_DIR` is removed. The id is not read again before, and a domain inside is not looked for |
+| SHD-1, 4 | met (tested) | Media, DELETE, own domain, exit 143. Also with an element that takes no data behind an MXL input. A flow that cannot stop takes the whole time-out: then no DELETE and no clean-up |
+| SHD-2 | met (tested) | Only `MXL_OUTPUT_DOMAIN_DIR` with the own id, without another domain inside and without an active writer. With two overlapping instances the one that stops still removes their common NMOS node; the other registers again after about 7 s |
 | SHD-3, 5, 6 | not checked | |
 | STA-1, 3, 4 | met (code) | `flows.json`, `blocks.json` in `CONFIG_DIR` |
 | STA-2 | not checked | |

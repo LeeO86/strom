@@ -82,8 +82,9 @@ pub async fn shutdown(node: &NmosNode) {
         .unwrap_or_default();
     register::unregister(node, &client).await;
     if node.settings().cleanup_on_exit {
-        if let Some(dir) = &node.settings().output_domain_dir {
-            if let Err(err) = domain::remove_output_domain(dir, &node.settings().scan_path) {
+        let settings = node.settings();
+        if let (Some(dir), Some(id)) = (&settings.output_domain_dir, settings.output_domain_id) {
+            if let Err(err) = domain::remove_output_domain(dir, &settings.scan_path, id) {
                 tracing::error!("MXL output domain cleanup failed: {err}");
             }
         }
