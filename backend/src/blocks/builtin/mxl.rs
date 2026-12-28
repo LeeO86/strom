@@ -254,10 +254,10 @@ impl BlockBuilder for MxlVideoInputBuilder {
             set_if_present(&src, "domain", domain);
         }
         set_if_present(&src, "video-flow-id", flow_id);
-        super::mxl_reopen::watch(&src, domain, flow_id);
 
         let q_id = format!("{instance_id}:queue");
         let queue = make_queue(&q_id)?;
+        super::mxl_reopen::watch(&src, domain, flow_id);
         let cf_id = format!("{instance_id}:progressive");
         let progressive = gst::Caps::builder("video/x-raw")
             .field("format", "v210")
@@ -506,10 +506,10 @@ impl BlockBuilder for MxlAudioInputBuilder {
             set_if_present(&src, "domain", domain);
         }
         set_if_present(&src, "audio-flow-id", flow_id);
-        super::mxl_reopen::watch(&src, domain, flow_id);
 
         let q_id = format!("{instance_id}:queue");
         let queue = make_queue(&q_id)?;
+        super::mxl_reopen::watch(&src, domain, flow_id);
         let conv_id = format!("{instance_id}:audioconvert");
         let conv = gst::ElementFactory::make("audioconvert")
             .name(&conv_id)
