@@ -12,7 +12,7 @@ All notable changes to the Strom GStreamer Flow Engine project.
 
 - `/readyz` stays 200 when the registry is lost after the first registration. The body and `strom_nmos_registered` show the loss.
 - `/widgets` answers an empty JSON list and `/widget/<id>` 404, not the page of the web UI.
-- `MXL_CLEANUP_ON_EXIT` keeps the output domain when another process still writes to it, for example a second instance with the same settings, when its id is not the own one, or when another domain is inside. The log says `domain_cleanup_skipped`.
+- `MXL_CLEANUP_ON_EXIT` keeps the output domain when another process still writes to it, for example a second instance with the same settings, when its id is not the own one, or when another domain is inside. The log says `domain_cleanup_skipped`. A missing output domain is made again before a flow starts.
 - On a stop, open connections get one second after media and NMOS are done, not a second full `SHUTDOWN_TIMEOUT_S`.
 
 ### Added

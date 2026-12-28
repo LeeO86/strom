@@ -1072,6 +1072,14 @@ impl AppState {
         }
         info!("Pipeline not running, proceeding with start");
 
+        // Another instance with the same settings can have removed the output
+        // domain when it stopped.
+        if let Some(node) = self.nmos() {
+            if let Err(err) = crate::nmos::prepare_output_domain(node.settings()) {
+                error!("MXL output domain: {err}");
+            }
+        }
+
         info!("Starting flow: {} ({})", flow.name, id);
 
         // Compute external pads for all block instances based on their properties

@@ -56,7 +56,7 @@ How this fork of Strom meets the media function contract. It covers what the for
 | HLT-5 | gap | `/livez` answers only after GStreamer has read its plugins. Seen: 100 s on a slow disk with an empty cache |
 | HLT-6 | met (tested: 78, 143) | 75 by code |
 | SHD-1, 4 | met (tested) | Media, DELETE, own domain, exit 143. Also with an element that takes no data behind an MXL input. A flow that cannot stop takes the whole time-out: then no DELETE and no clean-up |
-| SHD-2 | met (tested) | Only `MXL_OUTPUT_DOMAIN_DIR` with the own id, without another domain inside and without an active writer. With two overlapping instances the one that stops still removes their common NMOS node; the other registers again after about 7 s |
+| SHD-2 | met (tested) | Only `MXL_OUTPUT_DOMAIN_DIR` with the own id, without another domain inside and without an active writer. An instance without a running flow holds no writer lock: its domain is removed by the one that stops, and made again before its next flow starts (tested). With two overlapping instances the one that stops still removes their common NMOS node; the other registers again after about 7 s |
 | SHD-3, 5, 6 | not checked | |
 | STA-1, 3, 4 | met (code) | `flows.json`, `blocks.json` in `CONFIG_DIR` |
 | STA-2 | not checked | |
