@@ -2,6 +2,11 @@
 
 All notable changes to the Strom GStreamer Flow Engine project.
 
+## [Unreleased]
+
+### Fixed
+- NMOS: a clean stop removes the node from the registry at once. The DELETE used the path `resource/node/<id>`; IS-04 wants `resource/nodes/<id>`, so the registry answered 404 and kept the node until it expired (about 12 s). The same fix applies to devices, senders and receivers of a deleted flow, which stayed in the registry as long as Strom ran.
+
 ## [1.0.3] - 2026-11-10
 
 ### Fixed
