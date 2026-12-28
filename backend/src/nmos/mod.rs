@@ -10,7 +10,7 @@ mod node;
 mod register;
 mod settings;
 
-pub use domain::DEFAULT_HISTORY_DURATION_NS;
+pub use domain::{domain_id_at, DEFAULT_HISTORY_DURATION_NS};
 pub use node::{first_routable_ipv4, require_announce_ipv4, EndpointKind, MxlApply, NmosNode};
 pub use settings::{output_domain_id_from_seed, NmosSettings};
 

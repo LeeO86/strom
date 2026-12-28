@@ -6,6 +6,12 @@ All notable changes to the Strom GStreamer Flow Engine project.
 
 ### Fixed
 - NMOS: a clean stop removes the node from the registry at once. The DELETE used the path `resource/node/<id>`; IS-04 wants `resource/nodes/<id>`, so the registry answered 404 and kept the node until it expired (about 12 s). The same fix applies to devices, senders and receivers of a deleted flow, which stayed in the registry as long as Strom ran.
+- MXL inputs go on by themselves when their source comes back. Before, an input stayed dead until the Strom flow was restarted when its MXL flow was stopped and started, replaced under the same id, or its domain directory was removed and made again. One video grain with the "invalid" flag also stopped the input for good.
+- MXL inputs use the live copy when two directories carry the same domain id (an origin and its mirror) and the first one is dead.
+- A Strom flow with an MXL input starts when the domain directory does not exist yet. The input goes on when the source is there.
+
+### Added
+- `strom_mxl_input_reopens_total`: how often MXL inputs were opened again.
 
 ## [1.0.3] - 2026-11-10
 
