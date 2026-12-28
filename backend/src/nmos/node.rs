@@ -171,6 +171,8 @@ struct Inner {
     started: AtomicBool,
     /// Last registration POST and heartbeat succeeded.
     registered_ok: AtomicBool,
+    /// Registered at least once since the start.
+    registered_once: AtomicBool,
     /// `type:id` -> version last accepted by the registry.
     registered: Mutex<HashMap<String, String>>,
     registry: Mutex<RegistryState>,
@@ -202,6 +204,7 @@ impl NmosNode {
                 shutdown: AtomicBool::new(false),
                 started: AtomicBool::new(false),
                 registered_ok: AtomicBool::new(false),
+                registered_once: AtomicBool::new(false),
                 registered: Mutex::new(HashMap::new()),
                 registry: Mutex::new(RegistryState {
                     candidates: Vec::new(),
@@ -237,6 +240,14 @@ impl NmosNode {
 
     pub fn set_registered(&self, ok: bool) {
         self.inner.registered_ok.store(ok, Ordering::SeqCst);
+        if ok {
+            self.inner.registered_once.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// True from the first registration on, also while the registry is away.
+    pub fn was_registered(&self) -> bool {
+        self.inner.registered_once.load(Ordering::SeqCst)
     }
 
     /// True after the node resource was accepted by the registry and the
@@ -762,6 +773,11 @@ impl Model {
     }
 
     fn devices(&mut self, settings: &NmosSettings) -> Vec<Value> {
+        let protocol = if settings.https { "https" } else { "http" };
+        let connection_api = format!(
+            "{protocol}://{}:{}/x-nmos/connection/v1.2/",
+            self.host, settings.port
+        );
         let mut by_flow: HashMap<FlowId, (String, Vec<Uuid>, Vec<Uuid>)> = HashMap::new();
         for endpoint in self.endpoints.values() {
             let entry = by_flow
@@ -793,7 +809,11 @@ impl Model {
                     "node_id": self.node_id.to_string(),
                     "senders": senders.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
                     "receivers": receivers.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
-                    "controls": []
+                    "controls": [{
+                        "type": "urn:x-nmos:control:sr-ctrl/v1.2",
+                        "href": connection_api,
+                        "authorization": false
+                    }]
                 });
                 self.stamp(&format!("device:{id}"), &mut value);
                 value

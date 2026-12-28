@@ -15,7 +15,7 @@ Secrets (API keys, TLS private keys, database URLs) are not written to logs and 
 | Name | Default | Alias | Meaning |
 | --- | --- | --- | --- |
 | `CONFIG_DIR` | `/config` | `STROM_DATA_DIR`, `STROM_STORAGE_DATA_DIR` | State directory |
-| `PORT` | `8080` | `NMOS_PORT`, `STROM_PORT`, `STROM_SERVER_PORT` | HTTP port for the UI, REST API, and NMOS |
+| `PORT` | `8080` | `WEB_PORT`, `NMOS_PORT`, `STROM_PORT`, `STROM_SERVER_PORT` | HTTP port for the UI, REST API, and NMOS |
 | `NMOS_SEED` | unset | | UUIDv5 seed for the node id and the default output domain id |
 | `NMOS_LABEL` | `Strom` | `STROM_NMOS_LABEL` | Node label and device label prefix |
 | `NMOS_TAGS` | `{}` | | JSON object of tag name to array of strings, copied onto the node and each device |
@@ -30,11 +30,11 @@ Secrets (API keys, TLS private keys, database URLs) are not written to logs and 
 | `MXL_OUTPUT_DOMAIN_DIR` | unset | | This function's output domain. Created if missing |
 | `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of `NMOS_SEED` when the seed is set | | Must match an existing `domain_def.json`. A different id is an error and the file is not overwritten |
 | `MXL_HISTORY_DURATION_NS` | `200000000` | | Written to `options.json` only when that file is created |
-| `MXL_CLEANUP_ON_EXIT` | `false` | | On SIGTERM, delete only `MXL_OUTPUT_DOMAIN_DIR` |
+| `MXL_CLEANUP_ON_EXIT` | `false` | | On SIGTERM, delete only `MXL_OUTPUT_DOMAIN_DIR`. It is kept (`domain_cleanup_skipped` in the log) when its id is not the own one, another domain is inside, or another process writes to it |
 | `SHUTDOWN_TIMEOUT_S` | `10` | | Bound on stop, deregister, and domain removal |
 | `STROM_NMOS_DOMAINS` | `/dev/shm/mxl` | | Extra domain directories, comma-separated, in addition to the scan |
 
-`NMOS_PORT` is the same listen port as `PORT`. If two of `PORT`, `NMOS_PORT`, `STROM_PORT`, and `STROM_SERVER_PORT` disagree, the process exits 78.
+`NMOS_PORT` is the same listen port as `PORT`. One of `PORT`, `WEB_PORT`, `NMOS_PORT`, `STROM_PORT` and `STROM_SERVER_PORT` is enough. If two of them are set to different ports, the process exits 78.
 
 There is no NMOS WebSocket. Strom is a Node, not a registry. IS-04 and IS-05 are HTTP on `PORT`.
 
@@ -62,7 +62,8 @@ A media port that a flow fails to bind is a flow error. The process keeps servin
 | Method | Path | Auth |
 | --- | --- | --- |
 | GET | `/livez` | no |
-| GET | `/readyz` | no. 200 when the process is serving. If a registry is configured, 200 only after the node has registered |
+| GET | `/readyz` | no. 200 when the process is serving. If a registry is configured, 503 until the node has registered once. A registry lost later keeps 200; the body and `strom_nmos_registered` show it |
+| GET | `/widgets` | no. `[]`: Strom has no widgets. `/widget/<id>` answers 404 |
 | GET | `/metrics` | no. Prometheus text, prefix `strom_` |
 | GET | `/health` | no. Same as `/livez` |
 | GET | `/api/v1/config/export` | same as the rest of `/api` |

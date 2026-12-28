@@ -889,7 +889,13 @@ fn first_env(names: &[&str]) -> anyhow::Result<Option<String>> {
 
 fn agreed_listen_port() -> anyhow::Result<Option<u16>> {
     let mut found: Option<(&str, u16)> = None;
-    for name in ["PORT", "NMOS_PORT", "STROM_PORT", "STROM_SERVER_PORT"] {
+    for name in [
+        "PORT",
+        "WEB_PORT",
+        "NMOS_PORT",
+        "STROM_PORT",
+        "STROM_SERVER_PORT",
+    ] {
         if let Some(raw) = strom_types::env::var_opt(name) {
             let port: u16 = raw
                 .parse()

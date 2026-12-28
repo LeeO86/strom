@@ -513,6 +513,8 @@ pub async fn create_app_with_config(
         .route("/livez", get(api::platform::livez))
         .route("/readyz", get(api::platform::readyz))
         .route("/metrics", get(api::platform::metrics))
+        .route("/widgets", get(api::platform::widgets))
+        .route("/widget/{id}", get(api::not_found))
         .merge(swagger_router)
         .nest("/api", api_router)
         .nest("/player", player_router)

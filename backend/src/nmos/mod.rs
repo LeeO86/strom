@@ -82,8 +82,9 @@ pub async fn shutdown(node: &NmosNode) {
         .unwrap_or_default();
     register::unregister(node, &client).await;
     if node.settings().cleanup_on_exit {
-        if let Some(dir) = &node.settings().output_domain_dir {
-            if let Err(err) = domain::remove_output_domain(dir, &node.settings().scan_path) {
+        let settings = node.settings();
+        if let (Some(dir), Some(id)) = (&settings.output_domain_dir, settings.output_domain_id) {
+            if let Err(err) = domain::remove_output_domain(dir, &settings.scan_path, id) {
                 tracing::error!("MXL output domain cleanup failed: {err}");
             }
         }
@@ -218,14 +219,24 @@ mod tests {
     }
 
     #[test]
+    fn a_lost_registry_does_not_undo_the_first_registration() {
+        let (node, _) = node_with(vec![], vec![]);
+        assert!(!node.was_registered());
+        node.set_registered(true);
+        node.set_registered(false);
+        assert!(!node.is_registered());
+        assert!(node.was_registered());
+    }
+
+    #[test]
     fn seed_ids_are_stable() {
         use crate::nmos::settings::{node_id_from_seed, output_domain_id_from_seed};
-        let node = node_id_from_seed("sport-sa-strom");
-        assert_eq!(node, node_id_from_seed("sport-sa-strom"));
+        let node = node_id_from_seed("studio-1-strom");
+        assert_eq!(node, node_id_from_seed("studio-1-strom"));
         assert_ne!(node, node_id_from_seed("other"));
         assert_eq!(
-            output_domain_id_from_seed("sport-sa-strom"),
-            output_domain_id_from_seed("sport-sa-strom")
+            output_domain_id_from_seed("studio-1-strom"),
+            output_domain_id_from_seed("studio-1-strom")
         );
     }
 
@@ -274,6 +285,11 @@ mod tests {
         )
         .unwrap();
         let (node, _) = node_with(vec![video_flow()], vec![dir.path().to_path_buf()]);
+        node.sync().await;
+        let device = node
+            .publish()
+            .into_iter()
+            .find(|resource| resource.typ == "device");
         let app = router(node);
         let response = app
             .clone()
@@ -312,6 +328,12 @@ mod tests {
         }
 
         assert_eq!(sender["transport"], "urn:x-nmos:transport:mxl");
+        let control = &device.as_ref().unwrap().data["controls"][0];
+        assert_eq!(control["type"], "urn:x-nmos:control:sr-ctrl/v1.2");
+        assert!(control["href"]
+            .as_str()
+            .unwrap()
+            .ends_with("/x-nmos/connection/v1.2/"));
         assert_eq!(sender["interface_bindings"], serde_json::json!([]));
         assert!(sender["manifest_href"].is_null());
         assert_eq!(

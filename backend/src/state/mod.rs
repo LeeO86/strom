@@ -205,10 +205,11 @@ impl AppState {
         self.inner.nmos.lock().clone()
     }
 
-    /// Ready for the platform: serving, and registered when a registry is set.
+    /// Ready for the platform: serving, and registered at least once when a
+    /// registry is set. A registry that is lost later does not change this.
     pub fn nmos_ready(&self) -> bool {
         match self.nmos() {
-            Some(node) if node.registry_required() => node.is_registered(),
+            Some(node) if node.registry_required() => node.was_registered(),
             _ => true,
         }
     }
@@ -1070,6 +1071,14 @@ impl AppState {
             }
         }
         info!("Pipeline not running, proceeding with start");
+
+        // Another instance with the same settings can have removed the output
+        // domain when it stopped.
+        if let Some(node) = self.nmos() {
+            if let Err(err) = crate::nmos::prepare_output_domain(node.settings()) {
+                error!("MXL output domain: {err}");
+            }
+        }
 
         info!("Starting flow: {} ({})", flow.name, id);
 

@@ -51,11 +51,19 @@ pub async fn livez() -> &'static str {
     "ok"
 }
 
-/// Ready to serve. When a registry is configured, the node must be registered.
+/// Ready to serve. When a registry is configured, the node must have registered once.
 #[utoipa::path(get, path = "/readyz", tag = "Platform", responses((status = 200, description = "Ready"), (status = 503, description = "Not registered")))]
 pub async fn readyz(State(state): State<AppState>) -> Response {
     if state.nmos_ready() {
-        (StatusCode::OK, "ok").into_response()
+        let lost = state
+            .nmos()
+            .is_some_and(|node| node.registry_required() && !node.is_registered());
+        let body = if lost {
+            "ok, but the nmos registry is lost"
+        } else {
+            "ok"
+        };
+        (StatusCode::OK, body).into_response()
     } else {
         (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -63,6 +71,11 @@ pub async fn readyz(State(state): State<AppState>) -> Response {
         )
             .into_response()
     }
+}
+
+/// Strom has no widgets: an empty list, not the page of the web UI.
+pub async fn widgets() -> Json<[(); 0]> {
+    Json([])
 }
 
 /// Prometheus text. Metric names use the `strom_` prefix.
