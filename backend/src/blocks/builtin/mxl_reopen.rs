@@ -6,6 +6,10 @@
 //! both cases the element has to go through READY once. This module watches
 //! the output of `mxlsrc` and does that, but only when a live flow is there:
 //! one whose newest grain or sample is recent.
+//!
+//! Silence alone does not mean a dead source: a later element that takes no
+//! data also holds `mxlsrc` up. The watch leaves it alone then: taking it
+//! through READY would wait for that element, and a stop would wait as well.
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
@@ -24,12 +28,16 @@ const SILENT_AFTER: Duration = Duration::from_secs(1);
 const LIVE_NS: i128 = 500_000_000;
 /// Longest pause between two attempts that bring no picture or sound.
 const MAX_PAUSE: Duration = Duration::from_secs(2);
+/// The same when an element behind the input refuses the data.
+const MAX_PAUSE_REFUSED: Duration = Duration::from_secs(30);
 
 /// What the pad probe tells the watch thread.
 #[derive(Default)]
 struct Output {
     buffers: AtomicU64,
     ended: AtomicBool,
+    /// A query waits for its answer, for example behind a full queue.
+    in_query: AtomicBool,
 }
 
 /// Watch `src` (an `mxlsrc` that reads `flow_id` in `domain`) until it is dropped.
@@ -40,8 +48,23 @@ pub(super) fn watch(src: &gst::Element, domain: &str, flow_id: &str) {
     let output = Arc::new(Output::default());
     let probed = output.clone();
     pad.add_probe(
-        gst::PadProbeType::BUFFER | gst::PadProbeType::EVENT_DOWNSTREAM,
-        move |_, info| {
+        gst::PadProbeType::BUFFER
+            | gst::PadProbeType::EVENT_DOWNSTREAM
+            | gst::PadProbeType::QUERY_DOWNSTREAM
+            | gst::PadProbeType::PUSH,
+        move |pad, info| {
+            // Pass the query on here, to know how long it takes: an idle probe
+            // does not see queries.
+            if let (Some(query), Some(peer)) = (info.query_mut(), pad.peer()) {
+                probed.in_query.store(true, Ordering::SeqCst);
+                let answered = peer.query(query);
+                probed.in_query.store(false, Ordering::SeqCst);
+                return if answered {
+                    gst::PadProbeReturn::Handled
+                } else {
+                    gst::PadProbeReturn::Drop
+                };
+            }
             if info
                 .event()
                 .is_some_and(|e| e.type_() == gst::EventType::Eos)
@@ -75,10 +98,14 @@ fn watch_loop(
     flow_id: Uuid,
 ) {
     let mut domain_id = crate::nmos::domain_id_at(&domain);
+    // The file that mxlsrc has open, or an older one: read before it opens.
+    let mut opened = file_id(&domain, flow_id);
+    let mut dead = false;
     let mut seen = 0;
     let mut last_buffer = Instant::now();
     let mut last_open = Instant::now();
     let mut pause = POLL;
+    let mut unproven = false;
     loop {
         std::thread::sleep(POLL);
         let Some(src) = weak.upgrade() else {
@@ -87,22 +114,41 @@ fn watch_loop(
         domain_id = crate::nmos::domain_id_at(&domain).or(domain_id);
         let buffers = output.buffers.load(Ordering::Relaxed);
         let ended = output.ended.load(Ordering::Relaxed);
-        if src.current_state() != gst::State::Playing {
+        if !is_playing(&src) {
+            leave_with_parent(&src);
             last_buffer = Instant::now();
             continue;
         }
         if buffers != seen {
             seen = buffers;
             last_buffer = Instant::now();
+            dead = false;
+            if !ended && unproven {
+                unproven = false;
+                crate::api::platform::MXL_INPUT_REOPENS.fetch_add(1, Ordering::Relaxed);
+            }
             // A few buffers before the next error are not a success.
             if !ended && last_open.elapsed() > MAX_PAUSE {
                 pause = POLL;
             }
         }
-        if !(ended || last_buffer.elapsed() >= SILENT_AFTER) || last_open.elapsed() < pause {
+        // The flow was gone, replaced or stood still since the last buffer.
+        dead |= file_id(&domain, flow_id) != opened || !flow_is_live(&domain, flow_id);
+        let silent = dead && last_buffer.elapsed() >= SILENT_AFTER;
+        if !(ended || silent) || last_open.elapsed() < pause {
             continue;
         }
         let Some(live) = live_domain(&domain, domain_id, flow_id) else {
+            continue;
+        };
+        let refused = ended
+            && src.static_pad("src").is_some_and(|pad| {
+                matches!(
+                    pad.last_flow_result(),
+                    Err(gst::FlowError::NotNegotiated | gst::FlowError::Error)
+                )
+            });
+        let Some(closed) = ClosedPad::new(&src, output) else {
             continue;
         };
         info!(
@@ -111,20 +157,96 @@ fn watch_loop(
             live.display()
         );
         output.ended.store(false, Ordering::Relaxed);
-        let reopened = src.set_state(gst::State::Ready).is_ok() && {
-            src.set_property("domain", live.to_string_lossy().as_ref());
-            src.sync_state_with_parent().is_ok()
-        };
-        if reopened {
-            crate::api::platform::MXL_INPUT_REOPENS.fetch_add(1, Ordering::Relaxed);
-        } else {
+        opened = file_id(&live, flow_id);
+        if !reopen(&src, closed, &live) {
             warn!("MXL input {}: could not open the flow again", src.name());
         }
         domain = live;
+        dead = false;
+        unproven = true;
         last_open = Instant::now();
         last_buffer = Instant::now();
-        pause = (pause * 2).min(MAX_PAUSE);
+        pause = (pause * 2).min(if refused {
+            MAX_PAUSE_REFUSED
+        } else {
+            MAX_PAUSE
+        });
     }
+}
+
+/// Playing, and the pipeline around it is not on its way to a stop.
+fn is_playing(src: &gst::Element) -> bool {
+    let playing = |element: &gst::Element| {
+        let (_, current, pending) = element.state(gst::ClockTime::ZERO);
+        current == gst::State::Playing && pending == gst::State::VoidPending
+    };
+    let parent = src.parent().and_downcast::<gst::Element>();
+    playing(src) && parent.is_some_and(|parent| playing(&parent))
+}
+
+/// A reopen that met the stop of the pipeline can leave `src` behind in a
+/// higher state.
+fn leave_with_parent(src: &gst::Element) {
+    if let Some(parent) = src.parent().and_downcast::<gst::Element>() {
+        let (_, current, pending) = parent.state(gst::ClockTime::ZERO);
+        if pending == gst::State::VoidPending && src.current_state() > current {
+            let _ = src.sync_state_with_parent();
+        }
+    }
+}
+
+/// The source pad of an element that is not handing anything on now. New data
+/// waits at the pad until this is dropped or the pad is deactivated.
+struct ClosedPad(gst::Pad, Option<gst::PadProbeId>);
+
+impl ClosedPad {
+    /// `None` when the element waits for the ones behind it.
+    fn new(src: &gst::Element, output: &Output) -> Option<Self> {
+        let pad = src.static_pad("src")?;
+        let idle = Arc::new(AtomicBool::new(false));
+        let called = idle.clone();
+        // An idle probe is called at once when the pad is not in use.
+        let probe = pad.add_probe(gst::PadProbeType::IDLE, move |_, _| {
+            called.store(true, Ordering::SeqCst);
+            gst::PadProbeReturn::Ok
+        });
+        let closed = Self(pad, probe);
+        let free = idle.load(Ordering::SeqCst) && !output.in_query.load(Ordering::SeqCst);
+        free.then_some(closed)
+    }
+}
+
+impl Drop for ClosedPad {
+    fn drop(&mut self) {
+        if let Some(probe) = self.1.take() {
+            self.0.remove_probe(probe);
+        }
+    }
+}
+
+/// Take `src` through READY. With its pad closed this cannot wait for the
+/// elements behind it.
+fn reopen(src: &gst::Element, closed: ClosedPad, domain: &Path) -> bool {
+    let ready = src.set_state(gst::State::Ready).is_ok();
+    drop(closed);
+    if ready && src.has_property("domain") {
+        src.set_property("domain", domain.to_string_lossy().as_ref());
+    }
+    ready && src.sync_state_with_parent().is_ok()
+}
+
+/// Device and inode of the flow's `data` file: another one after a replacement.
+#[cfg(unix)]
+fn file_id(domain: &Path, flow_id: Uuid) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let data = domain.join(format!("{flow_id}.mxl-flow")).join("data");
+    std::fs::metadata(data).ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// Without `CLOCK_TAI` nothing is opened again, see `tai_now_ns`.
+#[cfg(not(unix))]
+fn file_id(_: &Path, _: Uuid) -> Option<(u64, u64)> {
+    None
 }
 
 /// The directory where the flow is written now: the current one, or another
@@ -213,7 +335,16 @@ mod tests {
         header[40..48].copy_from_slice(&1u64.to_le_bytes());
         let head = (tai_now_ns().unwrap() - age_ms * 1_000_000) / 20_000_000;
         header[200..208].copy_from_slice(&head.to_le_bytes());
-        std::fs::write(flow.join("data"), header).unwrap();
+        // In place, like a writer: the watch must never read a half file.
+        use std::os::unix::fs::FileExt;
+        std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(flow.join("data"))
+            .unwrap()
+            .write_all_at(&header, 0)
+            .unwrap();
         dir
     }
 
@@ -239,5 +370,138 @@ mod tests {
         let mirror = domain(root.path(), "mirror-cam1", flow, 40);
         assert_eq!(live_domain(&origin, id, flow), Some(mirror));
         assert_eq!(live_domain(&origin, Some(Uuid::new_v4()), flow), None);
+    }
+
+    /// A test source, a queue and a sink in a pipeline, with the watch on it.
+    fn pipeline(root: &Path, flow: Uuid, blocked: bool) -> (gst::Pipeline, gst::Element) {
+        gst::init().unwrap();
+        let make = |name| gst::ElementFactory::make(name).build().unwrap();
+        let (src, queue, sink) = (make("fakesrc"), make("queue"), make("fakesink"));
+        src.set_property("is-live", true);
+        src.set_property("do-timestamp", true);
+        src.set_property_from_str("sizetype", "fixed");
+        src.set_property("sizemax", 4_000_000i32);
+        sink.set_property("async", false);
+        sink.set_property("sync", false);
+        let pipeline = gst::Pipeline::new();
+        pipeline.add_many([&src, &queue, &sink]).unwrap();
+        gst::Element::link_many([&src, &queue, &sink]).unwrap();
+        if blocked {
+            queue
+                .static_pad("src")
+                .unwrap()
+                .add_probe(gst::PadProbeType::BLOCK_DOWNSTREAM, |_, _| {
+                    gst::PadProbeReturn::Ok
+                });
+        }
+        let domain = root.join("live");
+        watch(&src, domain.to_str().unwrap(), &flow.to_string());
+        (pipeline, src)
+    }
+
+    /// Keeps the flow in `root` live for the time, like a writer.
+    fn keep_live(root: &Path, flow: Uuid, time: Duration) {
+        let until = Instant::now() + time;
+        while Instant::now() < until {
+            domain(root, "live", flow, 20);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn stop_time(pipeline: gst::Pipeline) -> Duration {
+        let (done, wait) = std::sync::mpsc::channel();
+        let start = Instant::now();
+        std::thread::spawn(move || {
+            pipeline.set_state(gst::State::Null).unwrap();
+            done.send(()).unwrap();
+        });
+        wait.recv_timeout(Duration::from_secs(10))
+            .expect("the stop hangs");
+        start.elapsed()
+    }
+
+    /// How often the source started its stream.
+    fn count_opens(src: &gst::Element) -> Arc<AtomicU64> {
+        let opens = Arc::new(AtomicU64::new(0));
+        let counter = opens.clone();
+        src.static_pad("src").unwrap().add_probe(
+            gst::PadProbeType::EVENT_DOWNSTREAM,
+            move |_, info| {
+                if info
+                    .event()
+                    .is_some_and(|e| e.type_() == gst::EventType::StreamStart)
+                {
+                    counter.fetch_add(1, Ordering::Relaxed);
+                }
+                gst::PadProbeReturn::Ok
+            },
+        );
+        opens
+    }
+
+    #[test]
+    fn an_input_held_up_downstream_is_left_alone_and_stops_at_once() {
+        let root = tempfile::tempdir().unwrap();
+        let flow = Uuid::new_v4();
+        domain(root.path(), "live", flow, 20);
+        let (pipeline, src) = pipeline(root.path(), flow, true);
+        let opens = count_opens(&src);
+        pipeline.set_state(gst::State::Playing).unwrap();
+        keep_live(root.path(), flow, Duration::from_secs(1));
+        // Even a replaced flow waits until the elements behind take data.
+        std::fs::rename(root.path().join("live"), root.path().join("old")).unwrap();
+        keep_live(root.path(), flow, Duration::from_secs(3));
+        assert_eq!(opens.load(Ordering::Relaxed), 1);
+        assert!(stop_time(pipeline) < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_source_that_waits_downstream_is_not_closed() {
+        let root = tempfile::tempdir().unwrap();
+        let (pipeline, src) = pipeline(root.path(), Uuid::new_v4(), false);
+        let queue = pipeline
+            .iterate_elements()
+            .find(|e| e.name().starts_with("queue"));
+        pipeline.set_state(gst::State::Playing).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        // Data flows, then the way behind the queue closes and the queue fills.
+        let blocked = queue.unwrap().static_pad("src").unwrap();
+        blocked.add_probe(gst::PadProbeType::BLOCK_DOWNSTREAM, |_, _| {
+            gst::PadProbeReturn::Ok
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(ClosedPad::new(&src, &Output::default()).is_none());
+        assert!(stop_time(pipeline) < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_silent_input_opens_again_when_its_flow_was_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let flow = Uuid::new_v4();
+        domain(root.path(), "live", flow, 20);
+        let (pipeline, src) = pipeline(root.path(), flow, false);
+        let opens = count_opens(&src);
+        // Silent without EOS, like mxlsrc on a flow that is gone.
+        let quiet = Arc::new(AtomicBool::new(false));
+        let hold = quiet.clone();
+        src.connect("handoff", false, move |_| {
+            while hold.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            None
+        });
+        src.set_property("signal-handoffs", true);
+        pipeline.set_state(gst::State::Playing).unwrap();
+        keep_live(root.path(), flow, Duration::from_millis(500));
+        quiet.store(true, Ordering::Relaxed);
+        // Same live flow: nothing to open again.
+        keep_live(root.path(), flow, Duration::from_secs(2));
+        assert_eq!(opens.load(Ordering::Relaxed), 1);
+        std::fs::rename(root.path().join("live"), root.path().join("old")).unwrap();
+        keep_live(root.path(), flow, Duration::from_millis(600));
+        quiet.store(false, Ordering::Relaxed);
+        keep_live(root.path(), flow, Duration::from_secs(1));
+        assert_eq!(opens.load(Ordering::Relaxed), 2);
+        assert!(stop_time(pipeline) < Duration::from_secs(1));
     }
 }
