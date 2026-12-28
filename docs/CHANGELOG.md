@@ -10,8 +10,15 @@ All notable changes to the Strom GStreamer Flow Engine project.
 - MXL inputs use the live copy when two directories carry the same domain id (an origin and its mirror) and the first one is dead.
 - A Strom flow with an MXL input starts when the domain directory does not exist yet. The input goes on when the source is there.
 
+- `/readyz` stays 200 when the registry is lost after the first registration. The body and `strom_nmos_registered` show the loss.
+- `/widgets` answers an empty JSON list and `/widget/<id>` 404, not the page of the web UI.
+- On a stop, open connections get one second after media and NMOS are done, not a second full `SHUTDOWN_TIMEOUT_S`.
+
 ### Added
 - `strom_mxl_input_reopens_total`: how often MXL inputs were opened again.
+- NMOS devices announce their Connection API (`sr-ctrl` control).
+- `WEB_PORT` as one more name for `PORT`.
+- [contract-conformance.md](contract-conformance.md): the state against the media function contract.
 
 ## [1.0.3] - 2026-11-10
 

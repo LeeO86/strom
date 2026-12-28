@@ -678,7 +678,8 @@ fn run_with_gui(
             })
             .await;
             shutdown_flag.store(true, Ordering::SeqCst);
-            handle_for_signal.graceful_shutdown(Some(shutdown_timeout));
+            // Media and NMOS are done: do not wait again for open connections.
+            handle_for_signal.graceful_shutdown(Some(Duration::from_secs(1)));
         });
 
         serve_with_tls(addr, app, handle, tls_config)
@@ -927,7 +928,8 @@ async fn run_headless(
             state_for_shutdown.shutdown_nmos().await;
         })
         .await;
-        handle_for_signal.graceful_shutdown(Some(shutdown_timeout));
+        // Media and NMOS are done: do not wait again for open connections.
+        handle_for_signal.graceful_shutdown(Some(Duration::from_secs(1)));
     });
 
     let serve_result = serve_with_tls(addr, app, handle, tls_config).await;

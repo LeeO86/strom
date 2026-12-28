@@ -4862,7 +4862,7 @@
         "tags": [
           "Platform"
         ],
-        "summary": "Ready to serve. When a registry is configured, the node must be registered.",
+        "summary": "Ready to serve. When a registry is configured, the node must have registered once.",
         "operationId": "readyz",
         "responses": {
           "200": {

@@ -246,7 +246,7 @@ mod tests {
     #[test]
     fn a_broken_domain_is_logged_once_per_problem() {
         let mut reported = HashMap::new();
-        let path = Path::new("/mxl/test-all-cbcgen");
+        let path = Path::new("/mxl/cam1");
         let missing = Some("domain_def.json is missing");
         assert_eq!(
             note_problem(&mut reported, path, missing),
