@@ -9,6 +9,9 @@ use strom_types::flow::Flow;
 
 use crate::state::AppState;
 
+/// MXL inputs that were opened again because their flow was replaced.
+pub static MXL_INPUT_REOPENS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 #[derive(Debug, Deserialize)]
 pub struct ExportQuery {
     #[serde(default)]
@@ -77,6 +80,7 @@ pub async fn metrics(State(state): State<AppState>) -> Response {
         .filter(|flow| flow.running)
         .count();
     let wedged = crate::gst::pipeline::WEDGED_PIPELINES.load(std::sync::atomic::Ordering::Relaxed);
+    let mxl_reopens = MXL_INPUT_REOPENS.load(std::sync::atomic::Ordering::Relaxed);
     let body = format!(
         "# HELP strom_up Process is running.\n# TYPE strom_up gauge\nstrom_up 1\n\
          # HELP strom_nmos_registered NMOS node is registered, or no registry is configured.\n\
@@ -84,7 +88,9 @@ pub async fn metrics(State(state): State<AppState>) -> Response {
          # HELP strom_flows_running Flows currently running.\n\
          # TYPE strom_flows_running gauge\nstrom_flows_running {running}\n\
          # HELP strom_pipelines_wedged_total Pipelines whose stop never completed; they keep their thread until the process restarts.\n\
-         # TYPE strom_pipelines_wedged_total counter\nstrom_pipelines_wedged_total {wedged}\n"
+         # TYPE strom_pipelines_wedged_total counter\nstrom_pipelines_wedged_total {wedged}\n\
+         # HELP strom_mxl_input_reopens_total MXL inputs opened again because their flow was replaced or had an invalid grain.\n\
+         # TYPE strom_mxl_input_reopens_total counter\nstrom_mxl_input_reopens_total {mxl_reopens}\n"
     );
     (
         [(

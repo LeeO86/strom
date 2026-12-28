@@ -55,7 +55,15 @@ An immediate IS-05 activation with `master_enable: true` writes the domain path 
 
 Senders accept `auto` for both parameters. With one visible domain, `auto` selects it. Receivers accept `auto` for the domain only, and reject `auto` for the flow id.
 
-Check the live node:
+## When a source goes away
+
+An MXL input waits. When it got nothing for one second, or `mxlsrc` ended with an error (for example a grain with the "invalid" flag), Strom looks four times a second for the flow, and opens it again when its newest grain or sample is at most 500 ms old. It looks in the domain directory first, then in the other directories next to it with the same domain id (a mirror carries the id of its origin). If an attempt brings nothing, the next one comes up to 2 s later. `strom_mxl_input_reopens_total` counts these. This needs `CLOCK_TAI`, so it works on Linux only.
+
+A source that comes back with another format is a different matter. An MXL output cannot change the format of its flow, so with a direct link from input to output the output stops, and the Strom flow has to be restarted. A Video Format block with a fixed resolution between the two converts the new size (not a new frame rate).
+
+While the source is away, an MXL output that is fed only by this input writes nothing. A mixer or compositor goes on and can repeat the last picture.
+
+## Check the live node
 
 ```bash
 curl -s http://127.0.0.1:8080/x-nmos/node/v1.3/senders | head

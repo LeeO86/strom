@@ -248,8 +248,13 @@ impl BlockBuilder for MxlVideoInputBuilder {
             .name(&src_id)
             .build()
             .map_err(|e| BlockBuildError::ElementCreation(format!("mxlsrc: {e}")))?;
-        set_if_present(&src, "domain", domain);
+        // Without its directory mxlsrc cannot start. The watch sets the domain
+        // when the flow is there.
+        if std::path::Path::new(domain).is_dir() {
+            set_if_present(&src, "domain", domain);
+        }
         set_if_present(&src, "video-flow-id", flow_id);
+        super::mxl_reopen::watch(&src, domain, flow_id);
 
         let q_id = format!("{instance_id}:queue");
         let queue = make_queue(&q_id)?;
@@ -495,8 +500,13 @@ impl BlockBuilder for MxlAudioInputBuilder {
             .name(&src_id)
             .build()
             .map_err(|e| BlockBuildError::ElementCreation(format!("mxlsrc: {e}")))?;
-        set_if_present(&src, "domain", domain);
+        // Without its directory mxlsrc cannot start. The watch sets the domain
+        // when the flow is there.
+        if std::path::Path::new(domain).is_dir() {
+            set_if_present(&src, "domain", domain);
+        }
         set_if_present(&src, "audio-flow-id", flow_id);
+        super::mxl_reopen::watch(&src, domain, flow_id);
 
         let q_id = format!("{instance_id}:queue");
         let queue = make_queue(&q_id)?;

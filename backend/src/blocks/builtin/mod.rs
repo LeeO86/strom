@@ -25,6 +25,8 @@ pub mod mpegtssrt;
 pub mod mpegtssrt_input;
 #[cfg(feature = "mxl")]
 pub mod mxl;
+#[cfg(feature = "mxl")]
+mod mxl_reopen;
 pub mod ndi;
 pub mod recorder;
 pub(crate) mod refusal;

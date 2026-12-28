@@ -126,6 +126,11 @@ fn read_domain(path: &Path) -> Result<Option<MxlDomain>, String> {
     }))
 }
 
+/// The id in the `domain_def.json` of `path`, if there is a valid one.
+pub fn domain_id_at(path: &Path) -> Option<Uuid> {
+    read_domain(path).ok().flatten().map(|domain| domain.id)
+}
+
 /// A flow directory created by libmxl is `{flow-id}.mxl-flow`.
 pub fn domain_has_flow(domain: &Path, flow_id: Uuid) -> bool {
     domain.join(format!("{flow_id}.mxl-flow")).is_dir()
