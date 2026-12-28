@@ -52,7 +52,7 @@ pub async fn unregister(node: &NmosNode, client: &reqwest::Client) {
         return;
     };
     let url = format!(
-        "{}/x-nmos/registration/v1.3/resource/node/{}",
+        "{}/x-nmos/registration/v1.3/resource/nodes/{}",
         base,
         node.node_id()
     );
@@ -218,7 +218,8 @@ async fn delete_resource(
     typ: &str,
     id: Uuid,
 ) -> Result<(), String> {
-    let url = format!("{base}/x-nmos/registration/v1.3/resource/{typ}/{id}");
+    // POST names the type in the singular, this path in the plural (IS-04).
+    let url = format!("{base}/x-nmos/registration/v1.3/resource/{typ}s/{id}");
     let response = client
         .delete(&url)
         .send()

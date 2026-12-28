@@ -626,7 +626,7 @@ mod tests {
                 post(|| async { StatusCode::CREATED }),
             )
             .route(
-                "/x-nmos/registration/v1.3/resource/{typ}/{id}",
+                "/x-nmos/registration/v1.3/resource/nodes/{id}",
                 delete(move || {
                     let flag = flag.clone();
                     async move {
