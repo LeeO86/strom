@@ -2,24 +2,29 @@
 
 All notable changes to the Strom GStreamer Flow Engine project.
 
-## [Unreleased]
+## [1.0.4] - 2026-12-28
+
+MXL inputs go on by themselves when their source comes back, and a clean stop removes the NMOS node from the registry. No setting changes are needed.
+
+### Changed
+- `/readyz` stays 200 when the registry is lost after the first registration. To see a lost registry, use the metric `strom_nmos_registered` (also in the body of `/readyz`).
+- `/widgets` answers an empty JSON list and `/widget/<id>` 404. Before, both answered with the page of the web UI.
+- `MXL_CLEANUP_ON_EXIT` keeps the output domain when another process still writes to it (for example a second instance with the same settings), when its id is not the own one, or when another domain is inside. The log says `domain_cleanup_skipped`.
+- On a stop, open connections get one second after media and NMOS are done, not a second full `SHUTDOWN_TIMEOUT_S`.
+- `deploy/strom.yaml` uses the `1.0.4` image.
 
 ### Fixed
-- NMOS: a clean stop removes the node from the registry at once. The DELETE used the path `resource/node/<id>`; IS-04 wants `resource/nodes/<id>`, so the registry answered 404 and kept the node until it expired (about 12 s). The same fix applies to devices, senders and receivers of a deleted flow, which stayed in the registry as long as Strom ran.
-- MXL inputs go on by themselves when their source comes back. Before, an input stayed dead until the Strom flow was restarted when its MXL flow was stopped and started, replaced under the same id, or its domain directory was removed and made again. One video grain with the "invalid" flag also stopped the input for good.
+- MXL inputs go on when their source comes back. Before, an input stayed dead until the Strom flow was restarted when its MXL flow was stopped and started, replaced under the same id, or its domain directory was removed and made again. One video grain with the "invalid" flag also stopped the input for good. A source that comes back in another format can still need a restart of the Strom flow, see [NMOS_MXL.md](NMOS_MXL.md).
 - MXL inputs use the live copy when two directories carry the same domain id (an origin and its mirror) and the first one is dead.
 - A Strom flow with an MXL input starts when the domain directory does not exist yet. The input goes on when the source is there.
-
-- `/readyz` stays 200 when the registry is lost after the first registration. The body and `strom_nmos_registered` show the loss.
-- `/widgets` answers an empty JSON list and `/widget/<id>` 404, not the page of the web UI.
-- `MXL_CLEANUP_ON_EXIT` keeps the output domain when another process still writes to it, for example a second instance with the same settings, when its id is not the own one, or when another domain is inside. The log says `domain_cleanup_skipped`. A missing output domain is made again before a flow starts.
-- On a stop, open connections get one second after media and NMOS are done, not a second full `SHUTDOWN_TIMEOUT_S`.
+- A missing output domain is made again before a flow starts.
+- NMOS: a clean stop removes the node from the registry at once. Before, the registry kept it until it expired (about 12 s). Devices, senders and receivers of a deleted flow are removed too; they stayed in the registry as long as Strom ran.
 
 ### Added
-- `strom_mxl_input_reopens_total`: how often MXL inputs were opened again.
+- Metric `strom_mxl_input_reopens_total`: how often MXL inputs were opened again.
 - NMOS devices announce their Connection API (`sr-ctrl` control).
-- `WEB_PORT` as one more name for `PORT`.
-- [contract-conformance.md](contract-conformance.md): the state against the media function contract.
+- `WEB_PORT` as one more name for `PORT`. If both are set, they must be equal, otherwise Strom exits 78.
+- [contract-conformance.md](contract-conformance.md): which requirements for media functions Strom meets, and the known gaps.
 
 ## [1.0.3] - 2026-11-10
 
