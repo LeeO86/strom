@@ -250,6 +250,9 @@ else \
 fi && \
     { command -v sccache >/dev/null && [ -n "$RUSTC_WRAPPER" ] && sccache --show-stats || true; }
 
+# List of the linked third-party software and its licence texts.
+RUN docker/third-party.sh strom /third-party
+
 # Stage 3: MXL SDK — libmxl.so + libgstmxl.so (mxlsrc / mxlsink).
 # Built for the target platform. Strom loads gstmxl at runtime; the SDK is
 # not a compile-time crate dependency (gstreamer-rs 0.24 vs Strom 0.25).
@@ -285,6 +288,9 @@ COPY scripts/setup/mxl/install-mxl-sdk.sh /tmp/install-mxl-sdk.sh
 RUN bash /tmp/install-mxl-sdk.sh \
     && test -e /opt/mxl-dist/lib/libmxl.so \
     && test -e /opt/mxl-dist/gstreamer-1.0/libgstmxl.so
+
+COPY docker/third-party.sh /tmp/third-party.sh
+RUN bash /tmp/third-party.sh mxl /third-party "${WORK_DIR}"
 
 # Stage 4: Runtime - Minimal runtime image with Ubuntu 25.10 (questing) for GStreamer 1.26
 FROM ubuntu:questing AS runtime
@@ -382,6 +388,19 @@ RUN set -euo pipefail \
          ! mxlsink domain=/tmp/mxl-bake-domain flow-id=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee sync=false async=false \
     && rm -rf /tmp/mxl-bake-domain /tmp/gst-registry-bake.bin /root/.cache/gstreamer-1.0
 
+# Third-party software and licence texts. The Ubuntu packages bring their own
+# texts in /usr/share/doc/<package>/copyright.
+COPY LICENSE-MIT LICENSE-APACHE /usr/share/doc/strom/
+COPY --from=mxl-sdk /third-party/licenses/ /usr/share/doc/strom/licenses/
+COPY --from=backend-builder /third-party/licenses/ /usr/share/doc/strom/licenses/
+COPY --from=mxl-sdk /third-party/rows /tmp/rows-mxl
+COPY --from=backend-builder /third-party/rows /tmp/rows-strom
+COPY docker/third-party.sh /tmp/third-party.sh
+RUN bash /tmp/third-party.sh page /tmp/rows-mxl /tmp/rows-strom \
+        > /usr/share/doc/strom/THIRD_PARTY_LICENSES.md \
+    && dpkg-query -W > /usr/share/doc/strom/ubuntu-packages.txt \
+    && rm /tmp/rows-mxl /tmp/rows-strom /tmp/third-party.sh
+
 # Copy setup scripts for optional host/container configuration (NDI, NVIDIA, etc.)
 COPY scripts/setup /app/scripts/setup
 
@@ -391,14 +410,14 @@ ARG GIT_REVISION=unknown
 ARG MXL_REVISION=8f3f1096e804bfb822eb959cdf2fc23199a7d15d
 LABEL org.opencontainers.image.source="https://github.com/leeo86/strom" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
-      org.opencontainers.image.licenses="MIT OR Apache-2.0" \
+      org.opencontainers.image.licenses="(MIT OR Apache-2.0) AND Apache-2.0 AND MPL-2.0 AND LGPL-3.0-or-later AND GPL-2.0-or-later" \
       io.dmf.mxl.revision="${MXL_REVISION}"
 
 # Set environment variables
 ENV RUST_LOG=info
 # No STROM_PORT here: the default is 8080 in the code, and a baked-in value
 # disagrees with PORT or NMOS_PORT set at run time (exit at startup).
-ENV CONFIG_DIR=/config
+# No CONFIG_DIR here for the same reason: STATE_DIR is a second name for it.
 ENV STROM_DATA_DIR=/config
 
 # The process runs as uid 1000. NVIDIA device nodes are provided by the
