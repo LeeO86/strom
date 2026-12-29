@@ -4,7 +4,7 @@ All notable changes to the Strom GStreamer Flow Engine project.
 
 ## [Unreleased]
 
-## [1.1.1]
+## [1.1.1] - 2026-12-29
 
 ### Fixed
 - Strom compiles again without the `mxl` feature. The programs of the 1.1.0 release could not be built; the container image is not affected.
