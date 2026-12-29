@@ -274,16 +274,13 @@ impl AppState {
                         command.block_id, block.block_definition_id
                     ));
                 }
-                let current_domain = match block.properties.get(domain_key) {
-                    Some(PropertyValue::String(value)) => value.clone(),
-                    _ => String::new(),
-                };
                 let current_flow = match block.properties.get(flow_key) {
                     Some(PropertyValue::String(value)) => value.clone(),
                     _ => String::new(),
                 };
                 let changed =
-                    current_domain != command.domain_path || current_flow != command.mxl_flow_id;
+                    !crate::blocks::builtin::mxl::uses_domain(block, &command.domain_path)
+                        || current_flow != command.mxl_flow_id;
                 if changed {
                     block.properties.insert(
                         domain_key.to_string(),

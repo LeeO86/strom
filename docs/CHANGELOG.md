@@ -20,6 +20,7 @@ All notable changes to the Strom GStreamer Flow Engine project.
 - A warning in the log when two NMOS senders have the same label.
 
 ### Fixed
+- The first NMOS "on" to a running output that names no domain does not restart the Strom flow any more.
 - IS-05: a sender takes `null` for the domain and flow id as its own ids. Before, `master_enable: true` with `null` failed with 500, and `/active` lost the ids. An activation that cannot be resolved answers 400, not 500.
 
 ### Changed

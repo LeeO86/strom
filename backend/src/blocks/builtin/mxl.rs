@@ -40,6 +40,23 @@ fn default_output_domain() -> String {
     )
 }
 
+/// Whether an MXL block already uses `domain`. A block that names none uses the
+/// default one of its kind.
+pub fn uses_domain(block: &BlockInstance, domain: &str) -> bool {
+    let is_output =
+        [MXL_VIDEO_OUTPUT_ID, MXL_AUDIO_OUTPUT_ID].contains(&block.block_definition_id.as_str());
+    let current = match parse_string(&block.properties, "domain", "") {
+        "" if is_output => default_output_domain(),
+        "" => DEFAULT_MXL_DOMAIN.to_string(),
+        named => named.to_string(),
+    };
+    real(Path::new(&current)) == real(Path::new(domain))
+}
+
+fn real(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// Each MXL output of `flow` with the domain it names. A block without one
 /// writes to the own domain, a bare `mxlsink` element does not.
 pub fn outputs(flow: &Flow) -> Vec<(String, Option<String>)> {
@@ -66,7 +83,6 @@ pub fn outputs(flow: &Flow) -> Vec<(String, Option<String>)> {
 /// `mxlsink` also runs the MXL clean-up in the domain it opens, which can remove
 /// flows of other functions.
 pub fn foreign_output(flow: &Flow, own: &Path) -> Option<(String, String)> {
-    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     outputs(flow)
         .into_iter()
         .filter_map(|(name, domain)| Some((name, domain?)))

@@ -3,6 +3,7 @@
 //! process, so this test has a binary of its own.
 
 use std::collections::HashMap;
+use strom::blocks::builtin::mxl::uses_domain;
 use strom::state::AppState;
 use strom::storage::JsonFileStorage;
 use strom_types::block::{BlockInstance, Position};
@@ -54,4 +55,18 @@ async fn a_foreign_output_domain_is_an_error_that_says_what_to_do() {
         assert!(error.contains(part), "{part} is not in: {error}");
     }
     assert_eq!(std::fs::read_dir(&other).unwrap().count(), 0);
+
+    // The first NMOS "on" sends the own domain. For a block that names none this
+    // is no change, so the running flow must not restart.
+    let mut block = state.get_flow(&id).await.unwrap().blocks.remove(0);
+    let own = own.to_str().unwrap();
+    assert!(!uses_domain(&block, own));
+    for same in ["", own, &format!("{own}/")] {
+        let value = PropertyValue::String(same.to_string());
+        block.properties.insert("domain".to_string(), value);
+        assert!(uses_domain(&block, own), "{same}");
+        assert!(!uses_domain(&block, other.to_str().unwrap()));
+    }
+    block.properties.remove("domain");
+    assert!(uses_domain(&block, own));
 }
