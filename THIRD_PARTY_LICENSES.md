@@ -8,7 +8,7 @@ Made by `docker/third-party.sh`. Strom itself is MIT or Apache-2.0. In the image
 - **Ubuntu 25.10**: names and versions of all packages are in `ubuntu-packages.txt` next to this file in the image, licence texts in `/usr/share/doc/<package>/copyright`, sources at <https://launchpad.net/ubuntu>.
 - Only in `strom-full`: **gstcefsrc** (<https://github.com/centricular/gstcefsrc>), the **Chromium Embedded Framework** (BSD-3-Clause, with the licences of Chromium) and more Ubuntu packages (Xvfb, NSS).
 
-The libraries below are linked into Strom, its web UI and MXL.
+The libraries below are linked into Strom, its web UI and MXL. The Rust crates are linked statically, also the ones under LGPL-3.0-or-later (`gst-plugins-lsp`, `lsp-dsp-lib`, `lsp-dsp-units`) and MPL-2.0. The source and the build files of Strom are public, so it can be built again with changed versions of them.
 
 | Name | Version | Licence | Source | Use | Text |
 | --- | --- | --- | --- | --- | --- |
