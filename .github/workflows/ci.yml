@@ -813,7 +813,7 @@ jobs:
           # The action would take the licence of the repository. The image also has
           # software under other licences, see THIRD_PARTY_LICENSES.md.
           labels: |
-            org.opencontainers.image.licenses=(MIT OR Apache-2.0) AND Apache-2.0 AND MPL-2.0 AND LGPL-3.0-or-later AND GPL-2.0-or-later
+            org.opencontainers.image.licenses=(MIT OR Apache-2.0) AND Apache-2.0 AND MPL-2.0 AND LGPL-2.1-or-later AND LGPL-3.0-or-later AND GPL-2.0-or-later
 
       - name: Build and push
         uses: docker/build-push-action@v7
@@ -920,7 +920,7 @@ jobs:
           # The action would take the licence of the repository. The image also has
           # software under other licences, see THIRD_PARTY_LICENSES.md.
           labels: |
-            org.opencontainers.image.licenses=(MIT OR Apache-2.0) AND Apache-2.0 AND MPL-2.0 AND LGPL-3.0-or-later AND GPL-2.0-or-later
+            org.opencontainers.image.licenses=(MIT OR Apache-2.0) AND Apache-2.0 AND MPL-2.0 AND LGPL-2.1-or-later AND LGPL-3.0-or-later AND GPL-2.0-or-later
 
       - name: Build and push strom-full
         uses: docker/build-push-action@v7

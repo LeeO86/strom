@@ -6,7 +6,7 @@ use figment::{
     Figment,
 };
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Configuration structure that matches the TOML file format.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -533,7 +533,7 @@ impl Config {
         if let Some(dir) = strom_types::env::var_opt("STROM_DATA_DIR") {
             figment = figment.merge(Serialized::default("storage.data_dir", PathBuf::from(dir)));
         }
-        if let Some(dir) = first_env(&["CONFIG_DIR", "STATE_DIR"])? {
+        if let Some(dir) = state_dir_env()? {
             figment = figment.merge(Serialized::default("storage.data_dir", PathBuf::from(dir)));
         }
 
@@ -873,6 +873,15 @@ impl Config {
             media_path,
             database_url,
         )
+    }
+}
+
+/// Two spellings of one directory, such as `/config` and `/config/`, agree.
+fn state_dir_env() -> anyhow::Result<Option<String>> {
+    let [config, state] = ["CONFIG_DIR", "STATE_DIR"].map(strom_types::env::var_opt);
+    match (&config, &state) {
+        (Some(one), Some(other)) if Path::new(one) == Path::new(other) => Ok(config),
+        _ => first_env(&["CONFIG_DIR", "STATE_DIR"]),
     }
 }
 
@@ -1598,6 +1607,8 @@ data_dir = "{}"
         let _blank = EnvGuard::set("CONFIG_DIR", "");
         let config = try_config_from_env().unwrap();
         assert!(config.flows_path.starts_with(one.path()));
+        let _slash = EnvGuard::set("CONFIG_DIR", &format!("{}/", one.path().display()));
+        assert!(try_config_from_env().is_ok());
         let _both = EnvGuard::set("CONFIG_DIR", other.path().to_str().unwrap());
         let error = try_config_from_env().unwrap_err().to_string();
         assert!(error.contains("STATE_DIR"), "{error}");
