@@ -19,12 +19,75 @@ use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_base::prelude::*;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use strom_types::mxl::{
     MxlColorimetry, MxlVideoBackend, DEFAULT_MXL_DOMAIN, MXL_AUDIO_INPUT_ID, MXL_AUDIO_OUTPUT_ID,
     MXL_VIDEO_INPUT_ID, MXL_VIDEO_OUTPUT_ID,
 };
-use strom_types::{block::*, element::ElementPadRef, EnumValue, MediaType, PropertyValue};
+use strom_types::{block::*, element::ElementPadRef, EnumValue, Flow, MediaType, PropertyValue};
 use tracing::{info, warn};
+
+/// This function's own output domain, when it has one.
+pub fn own_output_domain() -> Option<PathBuf> {
+    strom_types::env::var_opt("MXL_OUTPUT_DOMAIN_DIR").map(PathBuf::from)
+}
+
+/// Where an output writes when its block names no domain.
+fn default_output_domain() -> String {
+    own_output_domain().map_or_else(
+        || DEFAULT_MXL_DOMAIN.to_string(),
+        |own| own.display().to_string(),
+    )
+}
+
+/// Whether an MXL block already uses `domain`. A block that names none uses the
+/// default one of its kind.
+pub fn uses_domain(block: &BlockInstance, domain: &str) -> bool {
+    let is_output =
+        [MXL_VIDEO_OUTPUT_ID, MXL_AUDIO_OUTPUT_ID].contains(&block.block_definition_id.as_str());
+    let current = match parse_string(&block.properties, "domain", "") {
+        "" if is_output => default_output_domain(),
+        "" => DEFAULT_MXL_DOMAIN.to_string(),
+        named => named.to_string(),
+    };
+    real(Path::new(&current)) == real(Path::new(domain))
+}
+
+fn real(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Each MXL output of `flow` with the domain it names. A block without one
+/// writes to the own domain, a bare `mxlsink` element does not.
+pub fn outputs(flow: &Flow) -> Vec<(String, Option<String>)> {
+    let domain = |properties| Some(parse_string(properties, "domain", "").to_string());
+    let blocks = flow
+        .blocks
+        .iter()
+        .filter(|block| {
+            [MXL_VIDEO_OUTPUT_ID, MXL_AUDIO_OUTPUT_ID].contains(&block.block_definition_id.as_str())
+        })
+        .map(|block| {
+            let name = block.name.clone().unwrap_or_else(|| block.id.clone());
+            (name, domain(&block.properties).filter(|d| !d.is_empty()))
+        });
+    let elements = flow
+        .elements
+        .iter()
+        .filter(|element| element.element_type == "mxlsink")
+        .map(|element| (element.id.clone(), domain(&element.properties)));
+    blocks.chain(elements).collect()
+}
+
+/// An output that writes to another domain than `own`: its name and that domain.
+/// `mxlsink` also runs the MXL clean-up in the domain it opens, which can remove
+/// flows of other functions.
+pub fn foreign_output(flow: &Flow, own: &Path) -> Option<(String, String)> {
+    outputs(flow)
+        .into_iter()
+        .filter_map(|(name, domain)| Some((name, domain?)))
+        .find(|(_, domain)| real(Path::new(domain)) != real(own))
+}
 
 fn is_mxl_available() -> bool {
     gst::ElementFactory::find("mxlsrc").is_some() && gst::ElementFactory::find("mxlsink").is_some()
@@ -358,7 +421,11 @@ impl BlockBuilder for MxlVideoOutputBuilder {
         }
 
         let backend = select_video_backend(parse_backend(properties))?;
-        let domain = parse_string(properties, "domain", DEFAULT_MXL_DOMAIN);
+        let default_domain = default_output_domain();
+        let domain = match parse_string(properties, "domain", "") {
+            "" => default_domain.as_str(),
+            domain => domain,
+        };
         let flow_id = parse_string(properties, "flow_id", "");
         let label = parse_string(properties, "label", "");
         let description = parse_string(properties, "description", "");
@@ -570,7 +637,11 @@ impl BlockBuilder for MxlAudioOutputBuilder {
             ));
         }
 
-        let domain = parse_string(properties, "domain", DEFAULT_MXL_DOMAIN);
+        let default_domain = default_output_domain();
+        let domain = match parse_string(properties, "domain", "") {
+            "" => default_domain.as_str(),
+            domain => domain,
+        };
         let flow_id = parse_string(properties, "flow_id", "");
         let label = parse_string(properties, "label", "");
         let description = parse_string(properties, "description", "");
@@ -694,7 +765,7 @@ fn video_output_definition() -> BlockDefinition {
                 "domain",
                 "Domain",
                 "Filesystem path of the MXL domain directory",
-                DEFAULT_MXL_DOMAIN,
+                &default_output_domain(),
                 "mxlsink",
                 "domain",
             ),
@@ -826,7 +897,7 @@ fn audio_output_definition() -> BlockDefinition {
                 "domain",
                 "Domain",
                 "Filesystem path of the MXL domain directory",
-                DEFAULT_MXL_DOMAIN,
+                &default_output_domain(),
                 "mxlsink",
                 "domain",
             ),
@@ -1091,5 +1162,63 @@ mod tests {
             .build("test_mxl_ao", &HashMap::new(), &ctx)
             .expect("empty properties must still build (UI omits unmodified defaults)");
         assert_live_mxl_clock(&find_mxl_sink(&result));
+    }
+}
+
+#[cfg(test)]
+mod output_domain_tests {
+    use super::*;
+    use strom_types::element::Element;
+
+    fn flow_with(definition: &str, domain: Option<&str>) -> Flow {
+        let properties = domain
+            .map(|d| ("domain".to_string(), PropertyValue::String(d.to_string())))
+            .into_iter()
+            .collect();
+        let mut flow = Flow::new("PGM");
+        if definition == "mxlsink" {
+            flow.elements.push(Element {
+                id: "out".to_string(),
+                element_type: definition.to_string(),
+                properties,
+                pad_properties: HashMap::new(),
+                position: (0.0, 0.0),
+            });
+        } else {
+            flow.blocks.push(BlockInstance {
+                id: "out".to_string(),
+                block_definition_id: definition.to_string(),
+                name: None,
+                properties,
+                position: Position { x: 0.0, y: 0.0 },
+                runtime_data: None,
+                computed_external_pads: None,
+            });
+        }
+        flow
+    }
+
+    #[test]
+    fn only_outputs_to_the_own_domain_are_accepted() {
+        let root = tempfile::tempdir().unwrap();
+        let own = root.path().join("own");
+        let other = root.path().join("other");
+        std::fs::create_dir(&own).unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let (own_text, other_text) = (own.to_str().unwrap(), other.to_str().unwrap());
+        let foreign = |definition: &str, domain: Option<&str>| {
+            foreign_output(&flow_with(definition, domain), &own).is_some()
+        };
+        for output in [MXL_VIDEO_OUTPUT_ID, MXL_AUDIO_OUTPUT_ID, "mxlsink"] {
+            assert!(foreign(output, Some(other_text)), "{output}");
+            assert!(foreign(output, Some("/no/such/domain")), "{output}");
+            assert!(!foreign(output, Some(own_text)), "{output}");
+            assert!(!foreign(output, Some(&format!("{own_text}/"))), "{output}");
+            assert!(!foreign(output, Some(&format!("{other_text}/../own"))));
+        }
+        assert!(!foreign(MXL_VIDEO_OUTPUT_ID, None));
+        assert!(!foreign(MXL_VIDEO_OUTPUT_ID, Some("")));
+        assert!(foreign("mxlsink", None));
+        assert!(!foreign(MXL_VIDEO_INPUT_ID, Some(other_text)));
     }
 }

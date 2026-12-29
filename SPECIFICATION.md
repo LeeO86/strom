@@ -27,7 +27,7 @@ Secrets (API keys, TLS private keys, database URLs) are not written to logs and 
 | `NMOS_QUERY_PORT` | registration port + 1 | | Query API port |
 | `NMOS_HOST_ADDRESS` | first non-loopback IPv4 | `STROM_NMOS_HOST` | Address in the IS-04 `href` and `api.endpoints[].host` |
 | `MXL_DOMAIN_SCAN_PATH` | `/Volumes/mxl` | | Parent of domain directories, mirrors included |
-| `MXL_OUTPUT_DOMAIN_DIR` | unset | | This function's output domain. Created if missing |
+| `MXL_OUTPUT_DOMAIN_DIR` | unset | | This function's output domain. Created if missing. When it is set, MXL outputs may write only there: a flow with an output to another domain does not start, and IS-05 refuses that domain. An output without a domain uses it |
 | `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of `NMOS_SEED` when the seed is set | | Must match an existing `domain_def.json`. A different id is an error and the file is not overwritten |
 | `MXL_HISTORY_DURATION_NS` | `200000000` | | Written to `options.json` only when that file is created |
 | `MXL_CLEANUP_ON_EXIT` | `false` | | On SIGTERM, delete only `MXL_OUTPUT_DOMAIN_DIR`. It is kept (`domain_cleanup_skipped` in the log) when its id is not the own one, another domain is inside, or another process writes to it |

@@ -11,7 +11,7 @@ How this fork of Strom meets the media function contract. It covers what the for
 | CFG-9 | met (code) | Ids, labels of the node, address and port come from the environment only |
 | MXL-1 | gap | Scan with mirrors and later domains works. Two directories with one id: the inputs take the live one (tested), the IS-05 domain list shows only one of them |
 | MXL-2, 3 | met (tested) | Another id in the output directory: error and exit 78, nothing is overwritten |
-| MXL-4 | gap | The domain of an MXL output block can be set to any domain, in the UI or by IS-05 |
+| MXL-4 | met (tested) | With `MXL_OUTPUT_DOMAIN_DIR` set, an output to another domain does not start and IS-05 refuses it. Without that setting any domain is allowed |
 | MXL-5 | met (unit test) | `options.json` and `domain_def.json` are written once |
 | MXL-6 | met (tested) | Private IPC namespace |
 | MXL-7 | met (tested) | `video/v210`, `audio/float32`. No key, no ancillary data |
@@ -24,7 +24,7 @@ How this fork of Strom meets the media function contract. It covers what the for
 | MXL-14 | not checked | |
 | MXL-15, 17 | met (code) | Pinned commit in the `Dockerfile`, image label `io.dmf.mxl.revision` |
 | MXL-16 | gap | Built with MXL v1.1.0 (8f3f1096). Reads flows of 218ddaa (tested); the memory layout is the same |
-| MXL-18 | gap | `mxlsink` runs the MXL clean-up on the domain of its block, see MXL-4 |
+| MXL-18 | met (tested) | `mxlsink` runs the MXL clean-up in its domain, which is the own one, see MXL-4 |
 | TIM-1, 2 | gap | The clock of a flow is a choice in its settings (default: monotonic). Not measured against TAI |
 | TIM-3 | gap | A badly set clock is logged at start. No metric, not in `/readyz` |
 | TIM-4 | not checked | |

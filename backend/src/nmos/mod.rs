@@ -612,6 +612,77 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_sender_may_only_use_the_own_output_domain() {
+        let (own, other) = (tempfile::tempdir().unwrap(), domain_dir());
+        let own_id = "0d0d0d0d-0000-4000-8000-000000000001";
+        let mut flow = video_flow();
+        flow.running = true;
+        for (key, value) in [
+            ("domain", other.path().to_str().unwrap()),
+            ("flow_id", "5a1b0000-0000-4000-8000-0000000000fa"),
+        ] {
+            flow.blocks[0]
+                .properties
+                .insert(key.to_string(), PropertyValue::String(value.to_string()));
+        }
+        let (_, applied) = node_with(vec![], vec![]);
+        let seen = applied.clone();
+        let snapshot: SnapshotFn = Arc::new(move || {
+            let flow = flow.clone();
+            Box::pin(async move { vec![flow] })
+        });
+        let apply: ApplyFn = Arc::new(move |command| {
+            seen.lock().unwrap().push(command);
+            Box::pin(async { Ok(()) })
+        });
+        let mut settings = NmosSettings::disabled();
+        settings.host = Some("192.0.2.10".to_string());
+        settings.domain_paths = vec![other.path().to_path_buf()];
+        settings.output_domain_dir = Some(own.path().to_path_buf());
+        settings.output_domain_id = Some(Uuid::parse_str(own_id).unwrap());
+        prepare_output_domain(&settings).unwrap();
+        let app = mounted(NmosNode::new(settings, snapshot, apply));
+
+        let base = "/x-nmos/connection/v1.2/single";
+        let (_, senders) = call(&app, "GET", "/x-nmos/node/v1.3/senders", "").await;
+        let sender = format!("{base}/senders/{}", senders[0]["id"].as_str().unwrap());
+        let (_, constraints) = call(&app, "GET", &format!("{sender}/constraints"), "").await;
+        assert_eq!(
+            constraints[0]["mxl_domain_id"]["enum"],
+            serde_json::json!([own_id])
+        );
+        let (_, receivers) = call(&app, "GET", "/x-nmos/node/v1.3/receivers", "").await;
+        let receiver = format!("{base}/receivers/{}", receivers[0]["id"].as_str().unwrap());
+        let (_, constraints) = call(&app, "GET", &format!("{receiver}/constraints"), "").await;
+        assert!(constraints.to_string().contains(DOMAIN));
+
+        let immediate = |enable: bool, params: &str| {
+            format!(
+                r#"{{"master_enable":{enable},"activation":{{"mode":"activate_immediate"}}{params}}}"#
+            )
+        };
+        let foreign = format!(r#","transport_params":[{{"mxl_domain_id":"{DOMAIN}"}}]"#);
+        let staged = format!("{sender}/staged");
+        // The block names the other domain: "on" as it is gives an error, "off" works.
+        for body in [immediate(true, &foreign), immediate(true, "")] {
+            let (status, answer) = call(&app, "PATCH", &staged, &body).await;
+            assert_eq!(status, 400, "{answer}");
+        }
+        assert!(applied.lock().unwrap().is_empty());
+        let (status, _) = call(&app, "PATCH", &staged, &immediate(false, "")).await;
+        assert_eq!(status, 200);
+        assert!(!applied.lock().unwrap().last().unwrap().master_enable);
+        for id in ["null", r#""auto""#] {
+            let own_params = format!(r#","transport_params":[{{"mxl_domain_id":{id}}}]"#);
+            let (status, answer) =
+                call(&app, "PATCH", &staged, &immediate(true, &own_params)).await;
+            assert_eq!(status, 200, "{answer}");
+            let command = applied.lock().unwrap().last().unwrap().clone();
+            assert_eq!(command.domain_path, own.path().display().to_string());
+        }
+    }
+
     /// Also with "//" in the path: a control href ends with "/", and some
     /// controllers add "/single/...".
     #[tokio::test]
