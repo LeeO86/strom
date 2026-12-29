@@ -2,6 +2,26 @@
 
 All notable changes to the Strom GStreamer Flow Engine project.
 
+## [Unreleased]
+
+### Changes to know before the update
+- `API_TOKEN` is now a second name of `STROM_API_KEY`. It was ignored before: where it is set, `/api` and the web UI now ask for a login. `/livez`, `/readyz`, `/metrics` and `/x-nmos` stay open.
+- `STATE_DIR` is now a second name of `CONFIG_DIR`. It was ignored before: where it is set, Strom now reads and writes its flows there.
+- `CONFIG_DIR` now works in the image. Before, the `STROM_DATA_DIR=/config` of the image won, and the state stayed in `/config`. If you set another directory, move `flows.json`, `blocks.json` and the other state files there first.
+- Two names of one setting with different values end the start with exit code 78.
+- These values started before and now end with exit code 78: `STROM_LOGGING_STRUCTURED_EVENTS` and `STROM_LOGGING_INCLUDE_HIGH_FREQUENCY_EVENTS` with anything but true/false, 1/0, yes/no, on/off (a wrong value was ignored); `RUST_LOG` or the log level with one word that is no level, such as `inof` (almost nothing was logged) or only a module name (write `strom=trace`). A filter that cannot be read ended with 1, now with 78. In turn `1`, `yes` and `on` now switch the two logging settings on; they were ignored before. An empty `RUST_LOG` means the default `info`.
+- No more image tags `X.Y` and `X`. Use the full version.
+
+### Added
+- [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md), and the licence texts in the image. The licence label of the image now also names the licences of MXL, the linked libraries and Ubuntu's FFmpeg with x264 (GPL-2.0-or-later).
+- A warning in the log when two NMOS senders have the same label.
+
+### Fixed
+- IS-05: a sender takes `null` for the domain and flow id as its own ids. Before, `master_enable: true` with `null` failed with 500, and `/active` lost the ids. An activation that cannot be resolved answers 400, not 500.
+
+### Changed
+- A release image is built only after all tests passed on that commit, and never over an existing version.
+
 ## [1.0.4] - 2026-12-28
 
 MXL inputs go on by themselves when their source comes back, and a clean stop removes the NMOS node from the registry. No setting changes are needed.

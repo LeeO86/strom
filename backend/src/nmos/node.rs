@@ -151,6 +151,8 @@ struct Model {
     node_id: Uuid,
     endpoints: HashMap<String, Endpoint>,
     domains: Vec<MxlDomain>,
+    /// Labels that more than one sender has, as last logged.
+    shared_labels: Vec<String>,
     versions: HashMap<String, (u64, String)>,
     host: String,
     hostname: String,
@@ -195,6 +197,7 @@ impl NmosNode {
                     node_id,
                     endpoints: HashMap::new(),
                     domains: Vec::new(),
+                    shared_labels: Vec::new(),
                     versions: HashMap::new(),
                     host,
                     hostname,
@@ -271,6 +274,7 @@ impl NmosNode {
         log_domain_changes(&model.domains, &domains);
         model.domains = domains;
         model.sync_flows(&flows);
+        model.warn_about_shared_labels();
     }
 
     pub fn registry_state(&self) -> std::sync::MutexGuard<'_, RegistryState> {
@@ -471,6 +475,23 @@ pub fn api_error(code: u16, debug: &str) -> (u16, Value) {
 }
 
 impl Model {
+    /// Two senders with one label cannot be told apart in a controller.
+    fn warn_about_shared_labels(&mut self) {
+        let shared = shared_labels(
+            self.endpoints
+                .values()
+                .filter(|endpoint| endpoint.kind.is_sender())
+                .map(|endpoint| endpoint.label.as_str()),
+        );
+        if shared != self.shared_labels && !shared.is_empty() {
+            tracing::warn!(
+                "More than one NMOS sender has the same label: {}. Give each MXL output block its own name",
+                shared.join(", ")
+            );
+        }
+        self.shared_labels = shared;
+    }
+
     fn sync_flows(&mut self, flows: &[Flow]) {
         let mut seen = HashSet::new();
         for flow in flows {
@@ -562,7 +583,7 @@ impl Model {
         }
 
         let resolved =
-            resolve_activation(&mut updated, &self.domains).map_err(|err| api_error(500, &err))?;
+            resolve_activation(&mut updated, &self.domains).map_err(|err| api_error(400, &err))?;
         let domain_path = match resolved.domain {
             Some(domain_id) => self
                 .domains
@@ -1087,6 +1108,9 @@ fn apply_patch_fields(
             return Err("MXL transport_params must contain exactly one leg".to_string());
         }
         let leg = &legs[0];
+        if !leg.is_object() {
+            return Err("transport_params must contain an object".to_string());
+        }
         if let Some(domain) = leg.get("mxl_domain_id") {
             let parsed = Param::from_json(domain)?;
             check_param(is_sender, "mxl_domain_id", &parsed, domains)?;
@@ -1151,7 +1175,11 @@ fn patch_is_immediate(patch: &Value) -> Result<bool, String> {
 }
 
 fn resolve_activation(endpoint: &mut Endpoint, domains: &[MxlDomain]) -> Result<Resolved, String> {
-    let domain = resolve_domain(endpoint, domains)?;
+    let domain = match resolve_domain(endpoint, domains) {
+        // Switching off needs no domain.
+        Err(_) if !endpoint.staged_master => endpoint.active_domain,
+        resolved => resolved?,
+    };
     let flow = resolve_flow(endpoint, domains)?;
     if endpoint.staged_master && flow.is_none() {
         return Err("mxl_flow_id could not be resolved".to_string());
@@ -1170,9 +1198,10 @@ fn resolve_activation(endpoint: &mut Endpoint, domains: &[MxlDomain]) -> Result<
 
 fn resolve_domain(endpoint: &Endpoint, domains: &[MxlDomain]) -> Result<Option<Uuid>, String> {
     match &endpoint.staged_domain {
-        Param::Null => Ok(None),
+        Param::Null if !endpoint.kind.is_sender() => Ok(None),
         Param::Id(id) => Ok(Some(*id)),
-        Param::Auto => {
+        // A sender has its own ids: null means the same as auto.
+        Param::Null | Param::Auto => {
             if let Some(domain) = domains
                 .iter()
                 .find(|domain| domain.path.display().to_string() == endpoint.preferred_domain_path)
@@ -1199,9 +1228,8 @@ fn resolve_domain(endpoint: &Endpoint, domains: &[MxlDomain]) -> Result<Option<U
 
 fn resolve_flow(endpoint: &mut Endpoint, _domains: &[MxlDomain]) -> Result<Option<Uuid>, String> {
     match endpoint.staged_flow {
-        Param::Null => Ok(None),
         Param::Id(id) => Ok(Some(id)),
-        Param::Auto if endpoint.kind.is_sender() => {
+        Param::Null | Param::Auto if endpoint.kind.is_sender() => {
             if let Some(id) = endpoint.configured_mxl_flow.or(endpoint.generated_flow) {
                 endpoint.generated_flow = Some(id);
                 return Ok(Some(id));
@@ -1210,6 +1238,7 @@ fn resolve_flow(endpoint: &mut Endpoint, _domains: &[MxlDomain]) -> Result<Optio
             endpoint.generated_flow = Some(id);
             Ok(Some(id))
         }
+        Param::Null => Ok(None),
         Param::Auto => Err("receivers must not accept auto for mxl_flow_id".to_string()),
     }
 }
@@ -1327,6 +1356,18 @@ fn prop_string(properties: &HashMap<String, PropertyValue>, key: &str) -> String
         Some(PropertyValue::String(value)) => value.clone(),
         _ => String::new(),
     }
+}
+
+fn shared_labels<'a>(labels: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut labels: Vec<&str> = labels.collect();
+    labels.sort_unstable();
+    let mut shared: Vec<String> = labels
+        .windows(2)
+        .filter(|pair| pair[0] == pair[1])
+        .map(|pair| pair[0].to_string())
+        .collect();
+    shared.dedup();
+    shared
 }
 
 fn endpoint_key(flow_id: FlowId, block_id: &str) -> String {
@@ -1592,7 +1633,16 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 #[cfg(test)]
 mod interface_tests {
-    use super::nmos_mac;
+    use super::{nmos_mac, shared_labels};
+
+    #[test]
+    fn labels_that_two_senders_have() {
+        assert_eq!(
+            shared_labels(["PGM", "Cam", "PGM", "PGM"].into_iter()),
+            ["PGM"]
+        );
+        assert!(shared_labels(["PGM", "Cam"].into_iter()).is_empty());
+    }
 
     #[test]
     fn mac_uses_is04_hyphen_form() {

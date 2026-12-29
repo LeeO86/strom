@@ -53,7 +53,7 @@ Strom's NMOS and MXL settings, ports, and exit codes are a stable contract. See 
 
 The process listens on `PORT` (default 8080; aliases `WEB_PORT`, `NMOS_PORT`, `STROM_PORT`, `STROM_SERVER_PORT`). Probes are `GET /livez` and `GET /readyz`. Metrics are `GET /metrics`. Config round-trip is `GET /api/v1/config/export` and `POST /api/v1/config/import` (secrets are omitted).
 
-State defaults to `/config` (`CONFIG_DIR`; `STROM_DATA_DIR` is the alias). `NMOS_DNS_SD` defaults to false. `NMOS_HOST_ADDRESS` (alias `STROM_NMOS_HOST`) is the IPv4 literal announced to the registry.
+State defaults to `/config` (`CONFIG_DIR` or `STATE_DIR`; `STROM_DATA_DIR` is an older name). `NMOS_DNS_SD` defaults to false. `NMOS_HOST_ADDRESS` (alias `STROM_NMOS_HOST`) is the IPv4 literal announced to the registry.
 
 Images: `ghcr.io/leeo86/strom` and `ghcr.io/leeo86/strom-full`, tags `git-<sha7>`, `nightly-dev`, and semver on a `vX.Y.Z` tag. The example pod is [deploy/strom.yaml](deploy/strom.yaml).
 
@@ -152,7 +152,7 @@ See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) and [docs/DEVELOPMENT.md](docs/
 
 ## License
 
-MIT OR Apache-2.0
+The source of Strom is MIT OR Apache-2.0. The image also has software under other licences: MXL (Apache-2.0), MPL-2.0 and LGPL-3.0-or-later libraries linked statically into the program, GStreamer (LGPL-2.1-or-later), and Ubuntu's GStreamer plugins with FFmpeg and x264 (GPL-2.0-or-later). The full list is in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), the texts are in the image under `/usr/share/doc/strom`.
 
 ---
 

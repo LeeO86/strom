@@ -38,13 +38,14 @@ fn init_logging(
     let timer = OffsetTime::new(local_offset, time::format_description::well_known::Rfc3339);
 
     // Priority: RUST_LOG env var > config file log_level > default "info"
-    let (env_filter, default_filter_str) = if let Ok(rust_log) = std::env::var("RUST_LOG") {
-        (EnvFilter::try_from_default_env()?, rust_log)
-    } else if let Some(level) = log_level {
-        (EnvFilter::new(level), level.clone())
-    } else {
-        (EnvFilter::new("info"), "info".to_string())
-    };
+    let (env_filter, default_filter_str) =
+        if let Some(rust_log) = strom_types::env::var_opt("RUST_LOG") {
+            (EnvFilter::try_new(&rust_log)?, rust_log)
+        } else if let Some(level) = log_level {
+            (EnvFilter::new(level), level.clone())
+        } else {
+            (EnvFilter::new("info"), "info".to_string())
+        };
 
     // Wrap the filter in a reload layer so we can change it at runtime
     let (reload_filter, reload_handle) = reload::Layer::new(env_filter);
@@ -194,8 +195,9 @@ struct Args {
     #[arg(short, long, env = "STROM_PORT")]
     port: Option<u16>,
 
-    /// Data directory (contains flows.json and blocks.json)
-    #[arg(long, env = "STROM_DATA_DIR")]
+    /// Data directory (contains flows.json and blocks.json). STROM_DATA_DIR is read
+    /// with the configuration, where CONFIG_DIR and STATE_DIR win over it
+    #[arg(long)]
     data_dir: Option<PathBuf>,
 
     /// Path to flows storage file (overrides --data-dir)
@@ -380,7 +382,7 @@ fn main() -> anyhow::Result<()> {
     )
     .unwrap_or_else(|e| {
         eprintln!("Failed to initialize logging: {}", e);
-        std::process::exit(1);
+        std::process::exit(78);
     });
 
     let (blank_credentials, blank_settings): (Vec<String>, Vec<String>) = blank_env_vars

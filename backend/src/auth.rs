@@ -30,12 +30,23 @@ pub struct AuthConfig {
     pub admin_user: Option<String>,
     /// Admin password hash (from STROM_ADMIN_PASSWORD_HASH env var)
     pub admin_password_hash: Option<String>,
-    /// API key for bearer token auth (from STROM_API_KEY env var)
+    /// API key for bearer token auth (from STROM_API_KEY or API_TOKEN env var)
     pub api_key: Option<String>,
     /// Native GUI token (auto-generated for embedded GUI authentication)
     pub native_gui_token: Option<String>,
     /// Whether authentication is enabled
     pub enabled: bool,
+}
+
+/// `API_TOKEN` is a second name of `STROM_API_KEY`: two values are an error. The
+/// message must not contain them.
+pub fn check_api_key_env() -> anyhow::Result<()> {
+    let key = strom_types::env::var_opt("STROM_API_KEY");
+    let token = strom_types::env::var_opt("API_TOKEN");
+    if key.is_some() && token.is_some() && key != token {
+        anyhow::bail!("API_TOKEN and STROM_API_KEY are both set and differ");
+    }
+    Ok(())
 }
 
 impl AuthConfig {
@@ -47,7 +58,8 @@ impl AuthConfig {
         // this is the second layer for anything that arrives another way.
         let admin_user = strom_types::env::var_opt("STROM_ADMIN_USER");
         let admin_password_hash = strom_types::env::var_opt("STROM_ADMIN_PASSWORD_HASH");
-        let api_key = strom_types::env::var_opt("STROM_API_KEY");
+        let api_key = strom_types::env::var_opt("STROM_API_KEY")
+            .or_else(|| strom_types::env::var_opt("API_TOKEN"));
 
         // Authentication is enabled if any method is configured
         let enabled = admin_user.is_some() || api_key.is_some();
@@ -400,11 +412,13 @@ mod tests {
                 std::env::var("STROM_ADMIN_PASSWORD_HASH").ok(),
             ),
             ("STROM_API_KEY", std::env::var("STROM_API_KEY").ok()),
+            ("API_TOKEN", std::env::var("API_TOKEN").ok()),
         ];
 
         std::env::set_var("STROM_ADMIN_USER", "   ");
         std::env::set_var("STROM_ADMIN_PASSWORD_HASH", "");
         std::env::set_var("STROM_API_KEY", "");
+        std::env::set_var("API_TOKEN", "");
 
         let config = AuthConfig::from_env();
 

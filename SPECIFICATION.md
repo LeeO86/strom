@@ -4,9 +4,9 @@ The code is the source of truth. This file is the stable contract for settings, 
 
 ## Configuration
 
-Precedence is environment, then `.strom.toml`, then defaults. Unknown environment variables are ignored. An invalid value exits **78** and prints the reason.
+Precedence is environment, then `.strom.toml`, then defaults. Unknown environment variables are ignored. An invalid value exits **78** and prints the reason. An empty value means "not set". Yes/no settings take `true`/`false`, `1`/`0`, `yes`/`no` and `on`/`off` in any case. A log level that does not exist is an error.
 
-State Strom writes (flows, the node id file, port reservations, media, the CEF cache) lives under one directory. The default is `/config` on Unix. `CONFIG_DIR` sets it. `STROM_DATA_DIR` and `STROM_STORAGE_DATA_DIR` are aliases used only when `CONFIG_DIR` is unset. A command-line data directory wins over all of them. If `/config` cannot be created, the process uses `$TMPDIR/strom-config` and logs that. The published image creates `/config` owned by uid 1000, so the platform default holds. On Windows the default is the per-user data directory, because `/config` is not an absolute path there.
+State Strom writes (flows, the node id file, port reservations, media, the CEF cache) lives under one directory. The default is `/config` on Unix. `CONFIG_DIR` or `STATE_DIR` sets it. `STROM_DATA_DIR` and `STROM_STORAGE_DATA_DIR` are aliases used only when both are unset. A command-line data directory wins over all of them. If `/config` cannot be created, the process uses `$TMPDIR/strom-config` and logs that. The published image creates `/config` owned by uid 1000, so the platform default holds. On Windows the default is the per-user data directory, because `/config` is not an absolute path there.
 
 Secrets (API keys, TLS private keys, database URLs) are not written to logs and are not included in config export.
 
@@ -14,7 +14,7 @@ Secrets (API keys, TLS private keys, database URLs) are not written to logs and 
 
 | Name | Default | Alias | Meaning |
 | --- | --- | --- | --- |
-| `CONFIG_DIR` | `/config` | `STROM_DATA_DIR`, `STROM_STORAGE_DATA_DIR` | State directory |
+| `CONFIG_DIR` | `/config` | `STATE_DIR` (both set and different: exit 78), `STROM_DATA_DIR`, `STROM_STORAGE_DATA_DIR` | State directory |
 | `PORT` | `8080` | `WEB_PORT`, `NMOS_PORT`, `STROM_PORT`, `STROM_SERVER_PORT` | HTTP port for the UI, REST API, and NMOS |
 | `NMOS_SEED` | unset | | UUIDv5 seed for the node id and the default output domain id |
 | `NMOS_LABEL` | `Strom` | `STROM_NMOS_LABEL` | Node label and device label prefix |
@@ -32,6 +32,8 @@ Secrets (API keys, TLS private keys, database URLs) are not written to logs and 
 | `MXL_HISTORY_DURATION_NS` | `200000000` | | Written to `options.json` only when that file is created |
 | `MXL_CLEANUP_ON_EXIT` | `false` | | On SIGTERM, delete only `MXL_OUTPUT_DOMAIN_DIR`. It is kept (`domain_cleanup_skipped` in the log) when its id is not the own one, another domain is inside, or another process writes to it |
 | `SHUTDOWN_TIMEOUT_S` | `10` | | Bound on stop, deregister, and domain removal |
+| `STROM_API_KEY` | unset | `API_TOKEN` (both set and different: exit 78) | Token for `/api`, see [AUTHENTICATION.md](docs/AUTHENTICATION.md). Setting it turns authentication on |
+| `RUST_LOG` | `info` | | Log level or filter such as `warn,strom=debug` |
 | `STROM_NMOS_DOMAINS` | `/dev/shm/mxl` | | Extra domain directories, comma-separated, in addition to the scan |
 
 `NMOS_PORT` is the same listen port as `PORT`. One of `PORT`, `WEB_PORT`, `NMOS_PORT`, `STROM_PORT` and `STROM_SERVER_PORT` is enough. If two of them are set to different ports, the process exits 78.
@@ -86,6 +88,6 @@ On SIGTERM, within `SHUTDOWN_TIMEOUT_S`: running flows are stopped, the node is 
 
 ## Image
 
-`ghcr.io/leeo86/strom` and `ghcr.io/leeo86/strom-full` run as uid 1000. On `main`, CI pushes `git-<sha7>` and `nightly-dev`. On a `vX.Y.Z` tag it pushes `X.Y.Z`, `X.Y`, and `X`. The `:mxl` tag is not moved. Labels include `org.opencontainers.image.source`, `org.opencontainers.image.revision`, `org.opencontainers.image.licenses`, and `io.dmf.mxl.revision`.
+`ghcr.io/leeo86/strom` and `ghcr.io/leeo86/strom-full` run as uid 1000. On `main`, CI pushes `git-<sha7>` and `nightly-dev`. On a `vX.Y.Z` tag it pushes `X.Y.Z`, after all tests of that commit passed and only if that version does not exist yet. The tags `X.Y` and `X` are not moved any more. The `:mxl` tag is not moved. Labels include `org.opencontainers.image.source`, `org.opencontainers.image.revision`, `org.opencontainers.image.licenses`, and `io.dmf.mxl.revision`.
 
 NVENC uses the NVIDIA devices the runtime mounts. The process does not need to be root for that. NDI mDNS (Avahi) starts only when the container is root.

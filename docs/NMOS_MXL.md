@@ -53,7 +53,9 @@ If the registry answers a heartbeat with 404, for example after it restarted emp
 
 An immediate IS-05 activation with `master_enable: true` writes the domain path and flow id onto the block and starts that Strom flow. `master_enable: false` stops the flow so the MXL writer or reader is destroyed. Changing the connection restarts the whole flow, including anything else in it.
 
-Senders accept `auto` for both parameters. With one visible domain, `auto` selects it. Receivers accept `auto` for the domain only, and reject `auto` for the flow id.
+Senders accept `auto` for both parameters. With one visible domain, `auto` selects it. For a sender `null` means the same as `auto`: `/active` shows its own ids. Receivers accept `auto` for the domain only, and reject `auto` for the flow id. A receiver takes `null`, but it cannot be switched on without a flow id.
+
+A domain that is not in `/constraints`, a value that is no UUID and a scheduled activation are refused with 400, also when they are only staged and in a bulk request. `/staged` and `/active` stay as they were. Strom checks no flow id against a list: any UUID is taken.
 
 ## When a source goes away
 

@@ -554,6 +554,122 @@ mod tests {
         assert_eq!(commands[0].kind, EndpointKind::VideoSender);
     }
 
+    const DOMAIN: &str = "3310f209-9351-47c0-b9a2-14c59b6a4c23";
+
+    fn domain_dir() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("domain_def.json"),
+            format!(r#"{{"id":"{DOMAIN}","label":"Red","description":"","tags":{{}}}}"#),
+        )
+        .unwrap();
+        dir
+    }
+
+    async fn call(app: &Router, method: &str, uri: &str, body: &str) -> (u16, Value) {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        (response.status().as_u16(), body_json(response).await)
+    }
+
+    #[tokio::test]
+    async fn a_sender_takes_null_ids_as_its_own_ids() {
+        let dir = domain_dir();
+        let own = "5a1b0000-0000-4000-8000-0000000000fa";
+        let mut flow = video_flow();
+        flow.running = true;
+        for (key, value) in [("domain", dir.path().to_str().unwrap()), ("flow_id", own)] {
+            flow.blocks[0]
+                .properties
+                .insert(key.to_string(), PropertyValue::String(value.to_string()));
+        }
+        let (node, applied) = node_with(vec![flow], vec![dir.path().to_path_buf()]);
+        let app = mounted(node);
+        let (_, senders) = call(&app, "GET", "/x-nmos/node/v1.3/senders", "").await;
+        let sender = format!(
+            "/x-nmos/connection/v1.2/single/senders/{}",
+            senders[0]["id"].as_str().unwrap()
+        );
+        for enable in [true, false] {
+            let body = format!(
+                r#"{{"master_enable":{enable},"activation":{{"mode":"activate_immediate"}},"transport_params":[{{"mxl_domain_id":null,"mxl_flow_id":null}}]}}"#
+            );
+            let (status, answer) = call(&app, "PATCH", &format!("{sender}/staged"), &body).await;
+            assert_eq!(status, 200, "{answer}");
+            let (_, active) = call(&app, "GET", &format!("{sender}/active"), "").await;
+            assert_eq!(active["master_enable"], enable);
+            assert_eq!(active["transport_params"][0]["mxl_domain_id"], DOMAIN);
+            assert_eq!(active["transport_params"][0]["mxl_flow_id"], own);
+            assert_eq!(
+                applied.lock().unwrap().last().unwrap().master_enable,
+                enable
+            );
+        }
+    }
+
+    /// Also with "//" in the path: a control href ends with "/", and some
+    /// controllers add "/single/...".
+    #[tokio::test]
+    async fn a_refused_patch_changes_nothing() {
+        let dir = domain_dir();
+        let (node, applied) = node_with(vec![video_flow()], vec![dir.path().to_path_buf()]);
+        let app = mounted(node);
+        let foreign = "00000000-0000-4000-8000-000000000001";
+        for kind in ["senders", "receivers"] {
+            let (_, list) = call(&app, "GET", &format!("/x-nmos/node/v1.3/{kind}"), "").await;
+            let id = list[0]["id"].as_str().unwrap();
+            let base = format!("/x-nmos/connection/v1.2/single/{kind}/{id}");
+            let (_, staged) = call(&app, "GET", &format!("{base}/staged"), "").await;
+            let (_, active) = call(&app, "GET", &format!("{base}/active"), "").await;
+            for activation in [
+                "",
+                r#","activation":{"mode":"activate_immediate"}"#,
+                r#","activation":{"mode":"activate_scheduled_relative","requested_time":"1:0"}"#,
+            ] {
+                for params in [
+                    format!(r#"{{"mxl_domain_id":"{foreign}"}}"#),
+                    r#"{"mxl_flow_id":"no-uuid"}"#.to_string(),
+                    r#""text""#.to_string(),
+                ] {
+                    let body = format!(
+                        r#"{{"master_enable":true,"transport_params":[{params}]{activation}}}"#
+                    );
+                    for path in [
+                        format!("{base}/staged"),
+                        format!("/x-nmos/connection/v1.2//single/{kind}/{id}/staged"),
+                    ] {
+                        let (status, answer) = call(&app, "PATCH", &path, &body).await;
+                        assert_eq!(status, 400, "{path} {body}: {answer}");
+                    }
+                    let bulk = format!(r#"[{{"id":"{id}","params":{body}}}]"#);
+                    for path in [
+                        format!("/x-nmos/connection/v1.2/bulk/{kind}"),
+                        format!("/x-nmos/connection/v1.2//bulk/{kind}"),
+                    ] {
+                        let (_, answer) = call(&app, "POST", &path, &bulk).await;
+                        assert_eq!(answer[0]["code"], 400, "{path} {bulk}");
+                    }
+                }
+            }
+            // A receiver without a flow id cannot be switched on.
+            if kind == "receivers" {
+                let body = r#"{"master_enable":true,"activation":{"mode":"activate_immediate"},"transport_params":[{"mxl_domain_id":null,"mxl_flow_id":null}]}"#;
+                let (status, _) = call(&app, "PATCH", &format!("{base}/staged"), body).await;
+                assert_eq!(status, 400);
+            }
+            let (_, now) = call(&app, "GET", &format!("{base}/staged"), "").await;
+            assert_eq!(now, staged);
+            let (_, now) = call(&app, "GET", &format!("{base}/active"), "").await;
+            assert_eq!(now, active);
+        }
+        assert!(applied.lock().unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn api_root_and_cors_preflight() {
         let (node, _) = node_with(vec![video_flow()], Vec::new());
