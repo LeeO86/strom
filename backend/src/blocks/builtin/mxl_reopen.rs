@@ -13,7 +13,6 @@
 
 use gstreamer as gst;
 use gstreamer::prelude::*;
-use std::os::raw::c_int;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -313,7 +312,7 @@ fn tai_now_ns() -> Option<u64> {
         tv_nsec: 0,
     };
     // SAFETY: `now` is a valid timespec for the call to fill.
-    let result: c_int = unsafe { libc::clock_gettime(libc::CLOCK_TAI, &mut now) };
+    let result = unsafe { libc::clock_gettime(libc::CLOCK_TAI, &mut now) };
     (result == 0).then(|| now.tv_sec as u64 * 1_000_000_000 + now.tv_nsec as u64)
 }
 

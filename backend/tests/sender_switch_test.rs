@@ -1,6 +1,8 @@
 //! IS-05 `master_enable` against running outputs. The MXL plugin is not needed:
 //! `mxlsink` and `mxlsrc` are stand-ins here, so this test has a binary of its own.
 
+#![cfg(feature = "mxl")]
+
 use gst::glib;
 use gstreamer as gst;
 use gstreamer::prelude::*;

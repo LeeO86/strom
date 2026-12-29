@@ -4,6 +4,11 @@ All notable changes to the Strom GStreamer Flow Engine project.
 
 ## [Unreleased]
 
+## [1.1.1]
+
+### Fixed
+- Strom compiles again without the `mxl` feature. The programs of the 1.1.0 release could not be built; the container image is not affected.
+
 ## [1.1.0] - 2026-12-29
 
 A controller can switch a single MXL output off and on, and MXL outputs write only to the own domain when it is set. Please read the changes below before the update.
