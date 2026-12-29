@@ -1166,7 +1166,7 @@ mod output_domain_tests {
                 element_type: definition.to_string(),
                 properties,
                 pad_properties: HashMap::new(),
-                position: (0.0, 0.0).into(),
+                position: (0.0, 0.0),
             });
         } else {
             flow.blocks.push(BlockInstance {
