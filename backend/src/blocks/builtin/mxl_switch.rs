@@ -21,11 +21,40 @@ pub const NMOS_ENABLED: &str = "nmos_enabled";
 /// How long the sink may need for the grain it is writing.
 const BUSY: Duration = Duration::from_secs(2);
 
+/// How long a switch may take. A hanging sink must not hold up the caller.
+const LIMIT: Duration = Duration::from_secs(10);
+
+/// Do what an IS-05 activation asks for, outside the threads of the web server.
+pub async fn switch(sink: gst::Element, command: &crate::nmos::MxlApply) -> Result<(), String> {
+    let name = sink.name();
+    let (on, domain, flow_id) = (
+        command.master_enable,
+        command.domain_path.clone(),
+        command.mxl_flow_id.clone(),
+    );
+    let work = tokio::task::spawn_blocking(move || {
+        if on {
+            switch_on(&sink, &domain, &flow_id)
+        } else {
+            switch_off(&sink)
+        }
+    });
+    match tokio::time::timeout(LIMIT, work).await {
+        Ok(result) => result.map_err(|err| err.to_string())?,
+        Err(_) => Err(format!("{name} does not answer")),
+    }
+}
+
 pub fn is_enabled(properties: &HashMap<String, PropertyValue>) -> bool {
     !matches!(
         properties.get(NMOS_ENABLED),
         Some(PropertyValue::Bool(false))
     )
+}
+
+/// Whether the output is on in the running pipeline.
+pub fn is_open(sink: &gst::Element) -> bool {
+    !sink.is_locked_state()
 }
 
 /// Only NMOS switches an output: an edited flow keeps the state of the stored one,

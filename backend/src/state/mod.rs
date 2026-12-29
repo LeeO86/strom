@@ -69,6 +69,8 @@ struct AppStateInner {
     thread_registry: ThreadRegistry,
     /// CPU affinity manager for smart core allocation
     affinity_manager: AffinityManager,
+    /// Held during an IS-05 activation.
+    nmos_apply: tokio::sync::Mutex<()>,
     /// Thread CPU sampler for measuring per-thread CPU usage
     thread_cpu_sampler: parking_lot::Mutex<ThreadCpuSampler>,
     /// Channel registry for inter-pipeline sharing
@@ -162,6 +164,7 @@ impl AppState {
                 system_monitor: SystemMonitor::new(num_cores),
                 thread_registry: ThreadRegistry::new(),
                 affinity_manager,
+                nmos_apply: tokio::sync::Mutex::new(()),
                 thread_cpu_sampler: parking_lot::Mutex::new(ThreadCpuSampler::new()),
                 channel_registry: ChannelRegistry::new(),
                 discovery: DiscoveryService::new(events, sap_multicast_addresses.clone()),
@@ -241,6 +244,9 @@ impl AppState {
             MXL_AUDIO_INPUT_ID, MXL_AUDIO_OUTPUT_ID, MXL_VIDEO_INPUT_ID, MXL_VIDEO_OUTPUT_ID,
         };
 
+        // Two requests must not mix their save and their switch.
+        let _one_at_a_time = self.inner.nmos_apply.lock().await;
+
         let expected = match command.kind {
             crate::nmos::EndpointKind::VideoSender => MXL_VIDEO_OUTPUT_ID,
             crate::nmos::EndpointKind::AudioSender => MXL_AUDIO_OUTPUT_ID,
@@ -266,6 +272,7 @@ impl AppState {
         );
         if command.master_enable || is_sender {
             let was_enabled;
+            let before;
             let changed = {
                 let mut flows = self.inner.flows.write().await;
                 let flow = flows
@@ -286,6 +293,8 @@ impl AppState {
                     Some(PropertyValue::String(value)) => value.clone(),
                     _ => String::new(),
                 };
+                before = [domain_key, flow_key, NMOS_ENABLED]
+                    .map(|key| (key, block.properties.get(key).cloned()));
                 was_enabled = mxl_switch::is_enabled(&block.properties);
                 if command.master_enable {
                     block.properties.remove(NMOS_ENABLED);
@@ -313,17 +322,33 @@ impl AppState {
             let (changed, ephemeral, flow) = changed;
             let switched = was_enabled != command.master_enable;
             if (changed || switched) && !ephemeral {
-                self.inner
-                    .storage
-                    .save_flow(&flow)
-                    .await
-                    .map_err(|err| err.to_string())?;
+                if let Err(err) = self.inner.storage.save_flow(&flow).await {
+                    self.restore_block(&command, before).await;
+                    return Err(err.to_string());
+                }
                 self.inner.events.broadcast(StromEvent::FlowUpdated {
                     flow_id: command.flow_id,
                 });
             }
-            if running && !(command.master_enable && was_enabled) {
-                return self.switch_mxl_output(&command).await;
+            // The sink itself says whether the output is off, not the property: an
+            // earlier request can have failed half-way.
+            let sink = if is_sender && running {
+                self.mxl_sink(&command.flow_id, &command.block_id).await
+            } else {
+                None
+            };
+            if let Some(sink) =
+                sink.filter(|sink| !mxl_switch::is_open(sink) || !command.master_enable)
+            {
+                let result = mxl_switch::switch(sink, &command).await;
+                if result.is_err() {
+                    if let Some(flow) = self.restore_block(&command, before).await {
+                        if let Err(err) = self.inner.storage.save_flow(&flow).await {
+                            warn!("Cannot save flow {} after a failed switch: {err}", flow.id);
+                        }
+                    }
+                }
+                return result;
             }
             if !command.master_enable {
                 return Ok(());
@@ -346,31 +371,41 @@ impl AppState {
         Ok(())
     }
 
-    /// Close or open the `mxlsink` of one output block in a running flow.
-    async fn switch_mxl_output(&self, command: &crate::nmos::MxlApply) -> Result<(), String> {
-        use crate::blocks::builtin::mxl_switch;
-        // Held until the end: a stop of the flow waits.
+    /// The `mxlsink` of an output block in its running flow.
+    async fn mxl_sink(&self, flow_id: &FlowId, block_id: &str) -> Option<gstreamer::Element> {
         let pipelines = self.inner.pipelines.read().await;
-        let Some(sink) = pipelines
-            .get(&command.flow_id)
-            .and_then(|manager| manager.element(&format!("{}:mxlsink", command.block_id)))
-        else {
-            return Err(format!("block {} has no running output", command.block_id));
-        };
-        let (on, domain, flow_id) = (
-            command.master_enable,
-            command.domain_path.clone(),
-            command.mxl_flow_id.clone(),
-        );
-        tokio::task::spawn_blocking(move || {
-            if on {
-                mxl_switch::switch_on(&sink, &domain, &flow_id)
-            } else {
-                mxl_switch::switch_off(&sink)
-            }
-        })
-        .await
-        .map_err(|err| err.to_string())?
+        pipelines
+            .get(flow_id)?
+            .element(&format!("{block_id}:mxlsink"))
+    }
+
+    /// Whether an MXL output really runs, whatever its properties say.
+    pub async fn mxl_output_is_open(&self, flow_id: &FlowId, block_id: &str) -> bool {
+        self.mxl_sink(flow_id, block_id)
+            .await
+            .is_some_and(|sink| crate::blocks::builtin::mxl_switch::is_open(&sink))
+    }
+
+    /// Put back the properties of a block after a failed NMOS activation. Returns
+    /// the flow when it has to be saved again.
+    async fn restore_block(
+        &self,
+        command: &crate::nmos::MxlApply,
+        before: [(&str, Option<strom_types::PropertyValue>); 3],
+    ) -> Option<Flow> {
+        let mut flows = self.inner.flows.write().await;
+        let flow = flows.get_mut(&command.flow_id)?;
+        let block = flow
+            .blocks
+            .iter_mut()
+            .find(|block| block.id == command.block_id)?;
+        for (key, value) in before {
+            match value {
+                Some(value) => block.properties.insert(key.to_string(), value),
+                None => block.properties.remove(key),
+            };
+        }
+        (!flow.properties.ephemeral).then(|| flow.clone())
     }
 
     /// Set the log reload handle and default filter (called once from main after init_logging).

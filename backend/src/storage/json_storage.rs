@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use strom_types::{Flow, FlowId};
 use tokio::fs;
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use tracing::{debug, info, warn};
 
 /// JSON file storage format.
@@ -30,6 +30,9 @@ impl Default for StorageFormat {
 pub struct JsonFileStorage {
     path: PathBuf,
     cache: RwLock<Option<HashMap<FlowId, Flow>>>,
+    /// Held during a change. All saves use one temporary file, and a save of one
+    /// flow reads all of them first.
+    writing: Mutex<()>,
 }
 
 impl JsonFileStorage {
@@ -38,6 +41,7 @@ impl JsonFileStorage {
         Self {
             path: path.as_ref().to_path_buf(),
             cache: RwLock::new(None),
+            writing: Mutex::new(()),
         }
     }
 
@@ -136,22 +140,25 @@ impl Storage for JsonFileStorage {
     }
 
     async fn save_all(&self, flows: &HashMap<FlowId, Flow>) -> Result<()> {
+        let _writing = self.writing.lock().await;
         self.write_to_file(flows).await
     }
 
     async fn save_flow(&self, flow: &Flow) -> Result<()> {
+        let _writing = self.writing.lock().await;
         let mut flows = self.load_all().await?;
         flows.insert(flow.id, flow.clone());
-        self.save_all(&flows).await
+        self.write_to_file(&flows).await
     }
 
     async fn delete_flow(&self, id: &FlowId) -> Result<()> {
+        let _writing = self.writing.lock().await;
         let mut flows = self.load_all().await?;
         if flows.remove(id).is_none() {
             warn!("Attempted to delete non-existent flow: {}", id);
             return Err(StorageError::NotFound(*id));
         }
-        self.save_all(&flows).await
+        self.write_to_file(&flows).await
     }
 }
 
@@ -168,6 +175,24 @@ mod tests {
 
         let flows = storage.load_all().await.unwrap();
         assert_eq!(flows.len(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn saves_at_the_same_time_all_arrive() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("flows.json");
+        let storage = std::sync::Arc::new(JsonFileStorage::new(&path));
+        let saves: Vec<_> = (0..40)
+            .map(|number| {
+                let storage = storage.clone();
+                tokio::spawn(async move { storage.save_flow(&Flow::new(number.to_string())).await })
+            })
+            .collect();
+        for save in saves {
+            save.await.unwrap().unwrap();
+        }
+        let stored = JsonFileStorage::new(&path).load_all().await.unwrap();
+        assert_eq!(stored.len(), 40);
     }
 
     #[tokio::test]
