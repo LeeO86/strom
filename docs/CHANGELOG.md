@@ -4,6 +4,10 @@ All notable changes to the Strom GStreamer Flow Engine project.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-29
+
+A controller can switch a single MXL output off and on, and MXL outputs write only to the own domain when it is set. Please read the changes below before the update.
+
 ### Changes to know before the update
 - IS-05 `master_enable: false` on a sender now switches off only this MXL output. Its flow goes from the disk; the Strom flow and its other ports go on. Before, the whole Strom flow stopped. `true` writes the same flow id again within a second. If you used `false` to stop a Strom flow, stop the flow itself now.
 - A switched-off output stays off over a restart, over a stop and start of its Strom flow and over an edit, until a controller sends `master_enable: true`. The web UI shows "Off by NMOS" at the block. A copy of the flow starts with all outputs on.
