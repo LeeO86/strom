@@ -72,6 +72,8 @@ A media port that a flow fails to bind is a flow error. The process keeps servin
 | POST | `/api/v1/config/import` | same as the rest of `/api` |
 | * | `/x-nmos/...` | no. IS-04 v1.3 and IS-05 v1.2 |
 
+`/metrics` has `strom_sender_enabled{flow,sender}`: 0 when an IS-05 `master_enable: false` switched this MXL output off.
+
 `include_secrets=true` on export is accepted and still omits database URLs, API keys, and TLS keys.
 
 Import replaces stored flows. It does not change process environment.

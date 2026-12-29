@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 use super::domain::{domain_has_flow, scan_domain_root, scan_domains, MxlDomain};
 use super::settings::NmosSettings;
+use crate::blocks::builtin::mxl_switch;
 
 pub type SnapshotFn = Arc<dyn Fn() -> BoxFuture<'static, Vec<Flow>> + Send + Sync>;
 pub type ApplyFn = Arc<dyn Fn(MxlApply) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
@@ -101,6 +102,8 @@ struct Endpoint {
     preferred_domain_path: String,
     configured_mxl_flow: Option<Uuid>,
     running: bool,
+    /// A sender that an IS-05 activation did not switch off.
+    enabled: bool,
     dirty: bool,
     generated_flow: Option<Uuid>,
     staged_peer: Option<Uuid>,
@@ -116,7 +119,7 @@ struct Endpoint {
 
 impl Endpoint {
     fn master_enable(&self) -> bool {
-        self.running && self.active_flow.is_some()
+        self.running && self.enabled && self.active_flow.is_some()
     }
 
     fn nmos_id(&self, node_id: Uuid, role: &str) -> Uuid {
@@ -307,13 +310,14 @@ impl NmosNode {
         method: &str,
         path: &str,
         body: &[u8],
+        client: &str,
     ) -> Result<(u16, Value), (u16, Value)> {
         self.sync().await;
         let parts = split_path(path);
         match method {
             "GET" => self.get(&parts),
-            "PATCH" => self.patch(&parts, body).await,
-            "POST" => self.post(&parts, body).await,
+            "PATCH" => self.patch(&parts, body, client).await,
+            "POST" => self.post(&parts, body, client).await,
             _ => Err(api_error(405, "method not allowed")),
         }
     }
@@ -362,17 +366,27 @@ impl NmosNode {
         }
     }
 
-    async fn patch(&self, parts: &[&str], body: &[u8]) -> Result<(u16, Value), (u16, Value)> {
+    async fn patch(
+        &self,
+        parts: &[&str],
+        body: &[u8],
+        client: &str,
+    ) -> Result<(u16, Value), (u16, Value)> {
         let ["connection", "v1.2", "single", kind, id, "staged"] = parts else {
             return Err(api_error(404, "not found"));
         };
         let is_sender = kind_is_sender(kind)?;
         let id = parse_id(id)?;
         let patch: Value = parse_body(body)?;
-        self.activate_patch(is_sender, id, patch).await
+        self.activate_patch(is_sender, id, patch, client).await
     }
 
-    async fn post(&self, parts: &[&str], body: &[u8]) -> Result<(u16, Value), (u16, Value)> {
+    async fn post(
+        &self,
+        parts: &[&str],
+        body: &[u8],
+        client: &str,
+    ) -> Result<(u16, Value), (u16, Value)> {
         let is_sender = match parts {
             ["connection", "v1.2", "bulk", "senders"] => true,
             ["connection", "v1.2", "bulk", "receivers"] => false,
@@ -390,7 +404,7 @@ impl NmosNode {
             };
             let params = item.get("params").cloned().unwrap_or_else(|| json!({}));
             let code = match Uuid::parse_str(id_text) {
-                Ok(id) => match self.activate_patch(is_sender, id, params).await {
+                Ok(id) => match self.activate_patch(is_sender, id, params, client).await {
                     Ok((status, _)) => status,
                     Err((status, _)) => status,
                 },
@@ -406,6 +420,7 @@ impl NmosNode {
         is_sender: bool,
         id: Uuid,
         patch: Value,
+        client: &str,
     ) -> Result<(u16, Value), (u16, Value)> {
         let prepared = {
             let mut model = lock(&self.inner.model);
@@ -418,6 +433,14 @@ impl NmosNode {
             self.sync().await;
             let mut model = lock(&self.inner.model);
             model.commit_activation(is_sender, id, &prepared.resolved);
+            if let (true, Some(resolved)) = (is_sender, &prepared.resolved) {
+                let event = if resolved.master_enable {
+                    "sender_enabled"
+                } else {
+                    "sender_disabled"
+                };
+                tracing::info!("{event}: NMOS sender {id} by {client}");
+            }
         }
         let model = lock(&self.inner.model);
         let staged = model
@@ -542,6 +565,7 @@ impl Model {
                     endpoint.preferred_domain_path = path;
                     endpoint.configured_mxl_flow = configured;
                     endpoint.running = flow.running;
+                    endpoint.enabled = mxl_switch::is_enabled(&block.properties);
                     if !endpoint.dirty {
                         seed_from_block(endpoint, &self.domains);
                     }
@@ -556,6 +580,7 @@ impl Model {
                         preferred_domain_path: path,
                         configured_mxl_flow: configured,
                         running: flow.running,
+                        enabled: mxl_switch::is_enabled(&block.properties),
                         dirty: false,
                         generated_flow: None,
                         staged_peer: None,
@@ -612,21 +637,23 @@ impl Model {
         let resolved =
             resolve_activation(&mut updated, &domains).map_err(|err| api_error(400, &err))?;
         let domain_path = match resolved.domain {
-            // Switching off does not use the domain.
-            Some(domain_id) if resolved.master_enable => domains
+            Some(domain_id) => domains
                 .iter()
                 .find(|domain| domain.id == domain_id)
                 .map(|domain| domain.path.display().to_string())
+                // Switching off does not need the domain.
+                .or((!resolved.master_enable).then(String::new))
                 .ok_or_else(|| {
                     api_error(
                         400,
                         &format!("mxl_domain_id {domain_id} is not a domain this endpoint can use"),
                     )
                 })?,
-            _ => String::new(),
+            None => String::new(),
         };
         let mxl_flow_id = resolved.flow.map(|id| id.to_string()).unwrap_or_default();
-        let command = if resolved.master_enable || updated.running {
+        // "Off" for a sender of a stopped flow is kept for its next start.
+        let command = if resolved.master_enable || updated.running || is_sender {
             Some(MxlApply {
                 flow_id: updated.flow_id,
                 block_id: updated.block_id.clone(),
@@ -675,7 +702,11 @@ impl Model {
         if let Some(flow) = resolved.flow {
             endpoint.staged_flow = Param::Id(flow);
         }
-        endpoint.running = resolved.master_enable;
+        if endpoint.kind.is_sender() {
+            endpoint.enabled = resolved.master_enable;
+        } else {
+            endpoint.running = resolved.master_enable;
+        }
     }
 
     fn key_for(&self, is_sender: bool, id: Uuid) -> Option<String> {
@@ -1084,6 +1115,7 @@ fn clone_connection(endpoint: &Endpoint) -> Endpoint {
         preferred_domain_path: endpoint.preferred_domain_path.clone(),
         configured_mxl_flow: endpoint.configured_mxl_flow,
         running: endpoint.running,
+        enabled: endpoint.enabled,
         dirty: endpoint.dirty,
         generated_flow: endpoint.generated_flow,
         staged_peer: endpoint.staged_peer,
@@ -1289,7 +1321,8 @@ fn seed_from_block(endpoint: &mut Endpoint, domains: &[MxlDomain]) {
         Some(id) => Param::Id(id),
         None => Param::Null,
     };
-    endpoint.staged_master = endpoint.running && endpoint.configured_mxl_flow.is_some();
+    endpoint.staged_master =
+        endpoint.running && endpoint.enabled && endpoint.configured_mxl_flow.is_some();
     endpoint.staged_peer = None;
     endpoint.active_domain = domain;
     endpoint.active_flow = endpoint.configured_mxl_flow;

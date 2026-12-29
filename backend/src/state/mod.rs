@@ -69,6 +69,8 @@ struct AppStateInner {
     thread_registry: ThreadRegistry,
     /// CPU affinity manager for smart core allocation
     affinity_manager: AffinityManager,
+    /// Held during an IS-05 activation.
+    nmos_apply: tokio::sync::Mutex<()>,
     /// Thread CPU sampler for measuring per-thread CPU usage
     thread_cpu_sampler: parking_lot::Mutex<ThreadCpuSampler>,
     /// Channel registry for inter-pipeline sharing
@@ -162,6 +164,7 @@ impl AppState {
                 system_monitor: SystemMonitor::new(num_cores),
                 thread_registry: ThreadRegistry::new(),
                 affinity_manager,
+                nmos_apply: tokio::sync::Mutex::new(()),
                 thread_cpu_sampler: parking_lot::Mutex::new(ThreadCpuSampler::new()),
                 channel_registry: ChannelRegistry::new(),
                 discovery: DiscoveryService::new(events, sap_multicast_addresses.clone()),
@@ -232,11 +235,17 @@ impl AppState {
     ///
     /// `flow-id` on `mxlsink`/`mxlsrc` is only mutable in NULL/READY, so a
     /// connection change restarts the whole Strom flow.
+    ///
+    /// Switching a sender off or on again leaves the rest of its flow alone.
     pub async fn apply_nmos_mxl(&self, command: crate::nmos::MxlApply) -> Result<(), String> {
+        use crate::blocks::builtin::mxl_switch::{self, NMOS_ENABLED};
         use strom_types::element::PropertyValue;
         use strom_types::mxl::{
             MXL_AUDIO_INPUT_ID, MXL_AUDIO_OUTPUT_ID, MXL_VIDEO_INPUT_ID, MXL_VIDEO_OUTPUT_ID,
         };
+
+        // Two requests must not mix their save and their switch.
+        let _one_at_a_time = self.inner.nmos_apply.lock().await;
 
         let expected = match command.kind {
             crate::nmos::EndpointKind::VideoSender => MXL_VIDEO_OUTPUT_ID,
@@ -257,7 +266,13 @@ impl AppState {
             pipelines.contains_key(&command.flow_id)
         };
 
-        if command.master_enable {
+        let is_sender = matches!(
+            command.kind,
+            crate::nmos::EndpointKind::VideoSender | crate::nmos::EndpointKind::AudioSender
+        );
+        if command.master_enable || is_sender {
+            let was_enabled;
+            let before;
             let changed = {
                 let mut flows = self.inner.flows.write().await;
                 let flow = flows
@@ -278,9 +293,20 @@ impl AppState {
                     Some(PropertyValue::String(value)) => value.clone(),
                     _ => String::new(),
                 };
-                let changed =
-                    !crate::blocks::builtin::mxl::uses_domain(block, &command.domain_path)
-                        || current_flow != command.mxl_flow_id;
+                before = [domain_key, flow_key, NMOS_ENABLED]
+                    .map(|key| (key, block.properties.get(key).cloned()));
+                was_enabled = mxl_switch::is_enabled(&block.properties);
+                if command.master_enable {
+                    block.properties.remove(NMOS_ENABLED);
+                } else {
+                    block
+                        .properties
+                        .insert(NMOS_ENABLED.to_string(), PropertyValue::Bool(false));
+                }
+                let changed = !command.domain_path.is_empty()
+                    && !command.mxl_flow_id.is_empty()
+                    && (!crate::blocks::builtin::mxl::uses_domain(block, &command.domain_path)
+                        || current_flow != command.mxl_flow_id);
                 if changed {
                     block.properties.insert(
                         domain_key.to_string(),
@@ -294,15 +320,38 @@ impl AppState {
                 (changed, flow.properties.ephemeral, flow.clone())
             };
             let (changed, ephemeral, flow) = changed;
-            if changed && !ephemeral {
-                self.inner
-                    .storage
-                    .save_flow(&flow)
-                    .await
-                    .map_err(|err| err.to_string())?;
+            let switched = was_enabled != command.master_enable;
+            if (changed || switched) && !ephemeral {
+                if let Err(err) = self.inner.storage.save_flow(&flow).await {
+                    self.restore_block(&command, before).await;
+                    return Err(err.to_string());
+                }
                 self.inner.events.broadcast(StromEvent::FlowUpdated {
                     flow_id: command.flow_id,
                 });
+            }
+            // The sink itself says whether the output is off, not the property: an
+            // earlier request can have failed half-way.
+            let sink = if is_sender && running {
+                self.mxl_sink(&command.flow_id, &command.block_id).await
+            } else {
+                None
+            };
+            if let Some(sink) =
+                sink.filter(|sink| !mxl_switch::is_open(sink) || !command.master_enable)
+            {
+                let result = mxl_switch::switch(sink, &command).await;
+                if result.is_err() {
+                    if let Some(flow) = self.restore_block(&command, before).await {
+                        if let Err(err) = self.inner.storage.save_flow(&flow).await {
+                            warn!("Cannot save flow {} after a failed switch: {err}", flow.id);
+                        }
+                    }
+                }
+                return result;
+            }
+            if !command.master_enable {
+                return Ok(());
             }
             if changed && running {
                 self.stop_flow(&command.flow_id)
@@ -320,6 +369,43 @@ impl AppState {
                 .map_err(|err| err.to_string())?;
         }
         Ok(())
+    }
+
+    /// The `mxlsink` of an output block in its running flow.
+    async fn mxl_sink(&self, flow_id: &FlowId, block_id: &str) -> Option<gstreamer::Element> {
+        let pipelines = self.inner.pipelines.read().await;
+        pipelines
+            .get(flow_id)?
+            .element(&format!("{block_id}:mxlsink"))
+    }
+
+    /// Whether an MXL output really runs, whatever its properties say.
+    pub async fn mxl_output_is_open(&self, flow_id: &FlowId, block_id: &str) -> bool {
+        self.mxl_sink(flow_id, block_id)
+            .await
+            .is_some_and(|sink| crate::blocks::builtin::mxl_switch::is_open(&sink))
+    }
+
+    /// Put back the properties of a block after a failed NMOS activation. Returns
+    /// the flow when it has to be saved again.
+    async fn restore_block(
+        &self,
+        command: &crate::nmos::MxlApply,
+        before: [(&str, Option<strom_types::PropertyValue>); 3],
+    ) -> Option<Flow> {
+        let mut flows = self.inner.flows.write().await;
+        let flow = flows.get_mut(&command.flow_id)?;
+        let block = flow
+            .blocks
+            .iter_mut()
+            .find(|block| block.id == command.block_id)?;
+        for (key, value) in before {
+            match value {
+                Some(value) => block.properties.insert(key.to_string(), value),
+                None => block.properties.remove(key),
+            };
+        }
+        (!flow.properties.ephemeral).then(|| flow.clone())
     }
 
     /// Set the log reload handle and default filter (called once from main after init_logging).
@@ -849,6 +935,9 @@ impl AppState {
         // taken, so newness is decided under the same lock that writes it.
         let is_new = {
             let mut flows = self.inner.flows.write().await;
+            if let Some(stored) = flows.get(&flow.id) {
+                crate::blocks::builtin::mxl_switch::keep_state(&mut flow, Some(stored));
+            }
             flows.insert(flow.id, flow.clone()).is_none()
         };
 
@@ -869,6 +958,7 @@ impl AppState {
             if flows.contains_key(&flow.id) {
                 return Ok(false);
             }
+            crate::blocks::builtin::mxl_switch::keep_state(&mut flow, None);
             flows.insert(flow.id, flow.clone());
         }
 

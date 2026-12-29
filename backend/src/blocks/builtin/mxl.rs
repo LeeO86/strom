@@ -250,6 +250,9 @@ fn colorimetry_enum_values() -> Vec<EnumValue> {
     ]
 }
 
+/// Frames that may wait in front of a video output.
+const QUEUED_FRAMES: u32 = 8;
+
 fn make_queue(id: &str) -> Result<gst::Element, BlockBuildError> {
     gst::ElementFactory::make("queue")
         .name(id)
@@ -440,6 +443,10 @@ impl BlockBuilder for MxlVideoOutputBuilder {
 
         let q_id = format!("{instance_id}:queue");
         let queue = make_queue(&q_id)?;
+        // The default of 10 MB is less than one 2160p frame: a slow write then holds
+        // up the other branches of a tee.
+        queue.set_property("max-size-bytes", 0u32);
+        queue.set_property("max-size-buffers", QUEUED_FRAMES);
         let sink_id = format!("{instance_id}:mxlsink");
         let sink = gst::ElementFactory::make("mxlsink")
             .name(&sink_id)
@@ -458,7 +465,8 @@ impl BlockBuilder for MxlVideoOutputBuilder {
         }
         configure_mxl_sink_clock(&sink, properties);
 
-        let mut elements = vec![(q_id.clone(), queue), (sink_id.clone(), sink)];
+        let enabled = super::mxl_switch::is_enabled(properties);
+        let mut elements = vec![(q_id.clone(), queue), (sink_id.clone(), sink.clone())];
         let mut links = Vec::new();
 
         match backend {
@@ -474,6 +482,7 @@ impl BlockBuilder for MxlVideoOutputBuilder {
                     download.set_property("colorimetry-override", colorimetry.as_str());
                 }
                 download.set_property("full-range", full_range);
+                let before = download.clone();
                 elements.insert(1, (dl_id.clone(), download));
                 links.push((
                     ElementPadRef::pad(&q_id, "src"),
@@ -483,6 +492,7 @@ impl BlockBuilder for MxlVideoOutputBuilder {
                     ElementPadRef::pad(&dl_id, "src"),
                     ElementPadRef::pad(&sink_id, "sink"),
                 ));
+                super::mxl_switch::install(&before, &sink, enabled);
             }
             _ => {
                 let conv_id = format!("{instance_id}:videoconvert");
@@ -501,6 +511,7 @@ impl BlockBuilder for MxlVideoOutputBuilder {
                     .build()
                     .map_err(|e| BlockBuildError::ElementCreation(format!("capsfilter: {e}")))?;
                 elements.insert(1, (conv_id.clone(), conv));
+                let before = cf.clone();
                 elements.insert(2, (cf_id.clone(), cf));
                 links.push((
                     ElementPadRef::pad(&q_id, "src"),
@@ -514,6 +525,7 @@ impl BlockBuilder for MxlVideoOutputBuilder {
                     ElementPadRef::pad(&cf_id, "src"),
                     ElementPadRef::pad(&sink_id, "sink"),
                 ));
+                super::mxl_switch::install(&before, &sink, enabled);
             }
         }
 
@@ -672,6 +684,7 @@ impl BlockBuilder for MxlAudioOutputBuilder {
             set_if_present(&sink, "group-hint", group_hint);
         }
         configure_mxl_sink_clock(&sink, properties);
+        super::mxl_switch::install(&conv, &sink, super::mxl_switch::is_enabled(properties));
 
         Ok(BlockBuildResult {
             elements: vec![

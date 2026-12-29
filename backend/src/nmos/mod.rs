@@ -133,7 +133,22 @@ mod tests {
                     .iter_mut()
                     .find(|flow| flow.id == command.flow_id)
                 {
-                    flow.running = command.master_enable;
+                    use crate::blocks::builtin::mxl_switch::NMOS_ENABLED;
+                    match command.kind {
+                        EndpointKind::VideoSender | EndpointKind::AudioSender => {
+                            flow.running |= command.master_enable;
+                            flow.blocks
+                                .iter_mut()
+                                .find(|block| block.id == command.block_id)
+                                .unwrap()
+                                .properties
+                                .insert(
+                                    NMOS_ENABLED.to_string(),
+                                    PropertyValue::Bool(command.master_enable),
+                                );
+                        }
+                        _ => flow.running = command.master_enable,
+                    }
                 }
                 applied_cb.lock().unwrap().push(command);
                 Ok(())
@@ -681,6 +696,37 @@ mod tests {
             let command = applied.lock().unwrap().last().unwrap().clone();
             assert_eq!(command.domain_path, own.path().display().to_string());
         }
+    }
+
+    #[tokio::test]
+    async fn off_for_a_sender_of_a_stopped_flow_is_not_lost() {
+        let dir = domain_dir();
+        let mut flow = video_flow();
+        flow.blocks[0].properties.insert(
+            "flow_id".to_string(),
+            PropertyValue::String("5a1b0000-0000-4000-8000-0000000000fa".to_string()),
+        );
+        let (node, applied) = node_with(vec![flow], vec![dir.path().to_path_buf()]);
+        let app = mounted(node);
+        let (_, senders) = call(&app, "GET", "/x-nmos/node/v1.3/senders", "").await;
+        let staged = format!(
+            "/x-nmos/connection/v1.2/single/senders/{}/staged",
+            senders[0]["id"].as_str().unwrap()
+        );
+        for enable in [false, true, false, false] {
+            let body = format!(
+                r#"{{"master_enable":{enable},"activation":{{"mode":"activate_immediate"}}}}"#
+            );
+            let (status, _) = call(&app, "PATCH", &staged, &body).await;
+            assert_eq!(status, 200);
+            assert_eq!(
+                applied.lock().unwrap().last().unwrap().master_enable,
+                enable
+            );
+            let (_, senders) = call(&app, "GET", "/x-nmos/node/v1.3/senders", "").await;
+            assert_eq!(senders[0]["subscription"]["active"], enable);
+        }
+        assert_eq!(applied.lock().unwrap().len(), 4);
     }
 
     /// Also with "//" in the path: a control href ends with "/", and some

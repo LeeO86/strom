@@ -41,7 +41,7 @@ How this fork of Strom meets the media function contract. It covers what the for
 | NMOS-18, 25 | does not apply | |
 | NMOS-19 | gap | IS-05 shows the active domain and flow. The IS-04 flow always says 1920x1080p50 or two channels |
 | NMOS-20 | met (unit test) | `sr-ctrl` control on each device |
-| NMOS-21 | gap | `master_enable: false` stops the whole Strom flow, also its other ports (tested) |
+| NMOS-21 | gap | Senders: only this output goes off and on, the others go on (tested). Receivers: `false` stops the whole Strom flow, also its other ports |
 | NMOS-22 | gap | After an activation, a later edit of the block in the UI is not shown in IS-05 |
 | NMOS-23 | gap | An unknown domain id is refused with the reason. An unknown flow is accepted |
 | NMOS-24 | gap | Domain and flow survive a restart, `sender_id` does not |

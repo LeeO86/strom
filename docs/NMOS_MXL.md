@@ -51,7 +51,23 @@ If the registry answers a heartbeat with 404, for example after it restarted emp
 
 ## Activation
 
-An immediate IS-05 activation with `master_enable: true` writes the domain path and flow id onto the block and starts that Strom flow. `master_enable: false` stops the flow so the MXL writer or reader is destroyed. Changing the connection restarts the whole flow, including anything else in it.
+An immediate IS-05 activation with `master_enable: true` writes the domain path and flow id onto the block and starts that Strom flow. Changing the connection restarts the whole flow, including anything else in it.
+
+`master_enable: false` on a sender switches off only this MXL output. The writer is closed and the MXL flow goes from the disk; the other outputs and inputs of the Strom flow go on. `true` opens the same flow id again. The conversion in front of the output keeps running and its result is dropped. The state is the block property `nmos_enabled` in `flows.json`: it survives a restart and a stop of the Strom flow, also when it was sent while the flow was stopped. Only NMOS changes it. `true` starts a stopped Strom flow.
+
+When a switch fails, the answer is an error and the output keeps the state it had; send the request again. A switch that takes longer than 10 s counts as failed too, but it can still finish later; send the request again then as well.
+
+Measured with two video outputs behind one `tee` and an audio output:
+
+| Format | History | Other video output late by | First grain after the request |
+|---|---|---|---|
+| 1080p50 | 0.2 s and 1 s | up to 2 frames | 0.2 to 0.3 s |
+| 2160p50 | 0.2 s | up to 3 frames | 0.3 s |
+| 2160p50 | 1 s | up to 2 frames | 0.6 to 0.7 s |
+
+Without a switch it is up to 2 or 3 frames late too. Up to 8 frames wait in front of each video output, so that slow first writes to a new flow do not hold up the others. This needs up to 133 MB for each 2160p output (UYVY), but only while the output is behind.
+
+`master_enable: false` on a receiver stops the whole Strom flow.
 
 Senders accept `auto` for both parameters. With `MXL_OUTPUT_DOMAIN_DIR` set, a sender can use only that domain, and `auto` selects it. Otherwise, with one visible domain, `auto` selects it. For a sender `null` means the same as `auto`: `/active` shows its own ids. Receivers accept `auto` for the domain only, and reject `auto` for the flow id. A receiver takes `null`, but it cannot be switched on without a flow id.
 
@@ -72,4 +88,4 @@ curl -s http://127.0.0.1:8080/x-nmos/node/v1.3/senders | head
 curl -s http://127.0.0.1:8080/x-nmos/connection/v1.2/single/senders/<id>/active
 ```
 
-`active.transport_params[0]` should show UUIDs, not `auto`, after a successful activation. `master_enable` is true only while that flow is running.
+`active.transport_params[0]` should show UUIDs, not `auto`, after a successful activation. `master_enable` is true only while that flow is running and the sender is not switched off.

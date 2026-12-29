@@ -86,12 +86,9 @@ pub async fn metrics(State(state): State<AppState>) -> Response {
         Some(_) => 1,
         None => 0,
     };
-    let running = state
-        .get_flows()
-        .await
-        .into_iter()
-        .filter(|flow| flow.running)
-        .count();
+    let flows = state.get_flows().await;
+    let running = flows.iter().filter(|flow| flow.running).count();
+    let senders = sender_lines(&flows);
     let wedged = crate::gst::pipeline::WEDGED_PIPELINES.load(std::sync::atomic::Ordering::Relaxed);
     let mxl_reopens = MXL_INPUT_REOPENS.load(std::sync::atomic::Ordering::Relaxed);
     let body = format!(
@@ -103,7 +100,9 @@ pub async fn metrics(State(state): State<AppState>) -> Response {
          # HELP strom_pipelines_wedged_total Pipelines whose stop never completed; they keep their thread until the process restarts.\n\
          # TYPE strom_pipelines_wedged_total counter\nstrom_pipelines_wedged_total {wedged}\n\
          # HELP strom_mxl_input_reopens_total MXL inputs opened again because their flow was replaced or had an invalid grain.\n\
-         # TYPE strom_mxl_input_reopens_total counter\nstrom_mxl_input_reopens_total {mxl_reopens}\n"
+         # TYPE strom_mxl_input_reopens_total counter\nstrom_mxl_input_reopens_total {mxl_reopens}\n\
+         # HELP strom_sender_enabled MXL output is on (1) or switched off by NMOS (0). It says nothing about its flow running.\n\
+         # TYPE strom_sender_enabled gauge\n{senders}"
     );
     (
         [(
@@ -113,6 +112,32 @@ pub async fn metrics(State(state): State<AppState>) -> Response {
         body,
     )
         .into_response()
+}
+
+/// One line for each MXL output block.
+fn sender_lines(flows: &[Flow]) -> String {
+    use crate::blocks::builtin::mxl_switch::is_enabled;
+    use strom_types::mxl::{MXL_AUDIO_OUTPUT_ID, MXL_VIDEO_OUTPUT_ID};
+    flows
+        .iter()
+        .flat_map(|flow| flow.blocks.iter().map(move |block| (flow, block)))
+        .filter(|(_, block)| {
+            [MXL_VIDEO_OUTPUT_ID, MXL_AUDIO_OUTPUT_ID].contains(&block.block_definition_id.as_str())
+        })
+        .map(|(flow, block)| {
+            let label = |text: &str| {
+                text.replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+                    .replace('\n', " ")
+            };
+            format!(
+                "strom_sender_enabled{{flow=\"{}\",sender=\"{}\"}} {}\n",
+                label(&flow.name),
+                label(&block.id),
+                u8::from(is_enabled(&block.properties))
+            )
+        })
+        .collect()
 }
 
 /// Export settings and flows. Secrets are omitted. `include_secrets=true` is accepted and still omits them.

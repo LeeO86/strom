@@ -5,6 +5,10 @@ All notable changes to the Strom GStreamer Flow Engine project.
 ## [Unreleased]
 
 ### Changes to know before the update
+- IS-05 `master_enable: false` on a sender now switches off only this MXL output. Its flow goes from the disk; the Strom flow and its other ports go on. Before, the whole Strom flow stopped. `true` writes the same flow id again within a second. If you used `false` to stop a Strom flow, stop the flow itself now.
+- A switched-off output stays off over a restart, over a stop and start of its Strom flow and over an edit, until a controller sends `master_enable: true`. The web UI shows "Off by NMOS" at the block. A copy of the flow starts with all outputs on.
+- After a downgrade to 1.0.4 the output writes again, because that version does not know the state. It keeps it in the file, so after a new update the output is off again.
+- `master_enable: false` on a receiver still stops the whole Strom flow.
 - When `MXL_OUTPUT_DOMAIN_DIR` is set, MXL outputs may write only to that domain. **A stored flow with an MXL output to another domain does not start any more**, also not by itself after the update. The error names the output and the domain to set. Check the "Domain" of every MXL Video Output and MXL Audio Output before the update. Reason: an output also runs the MXL clean-up in its domain, which can remove flows of other functions. An `mxlsink` element without a block follows the same rule. Inputs still read from any domain.
 - With `MXL_OUTPUT_DOMAIN_DIR` set, an MXL output without a domain writes to that directory. Before, it wrote to `/dev/shm/mxl`.
 - With `MXL_OUTPUT_DOMAIN_DIR` set, IS-05 offers only the own domain for senders and refuses another one with 400. `auto` and `null` select it, also for a sender whose block still names another domain.
@@ -16,10 +20,13 @@ All notable changes to the Strom GStreamer Flow Engine project.
 - No more image tags `X.Y` and `X`. Use the full version.
 
 ### Added
+- Metric `strom_sender_enabled{flow,sender}`: 1, or 0 when NMOS switched the MXL output off. The log has `sender_enabled` and `sender_disabled` with the address of the client.
 - [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md), and the licence texts in the image. The licence label of the image now also names the licences of MXL, the linked libraries and Ubuntu's FFmpeg with x264 (GPL-2.0-or-later).
 - A warning in the log when two NMOS senders have the same label.
 
 ### Fixed
+- A slow MXL video output holds up the other branches of a `tee` less: up to 8 frames wait in front of it. Before, the limit was 10 MB, less than one 2160p frame.
+- Two changes of flows at the same time no longer fail with "No such file or directory" or lose one of them.
 - The first NMOS "on" to a running output that names no domain does not restart the Strom flow any more.
 - IS-05: a sender takes `null` for the domain and flow id as its own ids. Before, `master_enable: true` with `null` failed with 500, and `/active` lost the ids. An activation that cannot be resolved answers 400, not 500.
 
