@@ -477,18 +477,16 @@ impl Config {
             ));
         }
         if let Some(val) = strom_types::env::var_opt("STROM_LOGGING_STRUCTURED_EVENTS") {
-            if let Ok(enabled) = val.parse::<bool>() {
-                figment = figment.merge(Serialized::default("logging.structured_events", enabled));
-            }
+            let enabled = parse_bool_env("STROM_LOGGING_STRUCTURED_EVENTS", &val)?;
+            figment = figment.merge(Serialized::default("logging.structured_events", enabled));
         }
         if let Some(val) = strom_types::env::var_opt("STROM_LOGGING_INCLUDE_HIGH_FREQUENCY_EVENTS")
         {
-            if let Ok(enabled) = val.parse::<bool>() {
-                figment = figment.merge(Serialized::default(
-                    "logging.include_high_frequency_events",
-                    enabled,
-                ));
-            }
+            let enabled = parse_bool_env("STROM_LOGGING_INCLUDE_HIGH_FREQUENCY_EVENTS", &val)?;
+            figment = figment.merge(Serialized::default(
+                "logging.include_high_frequency_events",
+                enabled,
+            ));
         }
 
         // 4e. Port pool settings, each named explicitly for the same reason.
@@ -535,7 +533,7 @@ impl Config {
         if let Some(dir) = strom_types::env::var_opt("STROM_DATA_DIR") {
             figment = figment.merge(Serialized::default("storage.data_dir", PathBuf::from(dir)));
         }
-        if let Some(dir) = strom_types::env::var_opt("CONFIG_DIR") {
+        if let Some(dir) = first_env(&["CONFIG_DIR", "STATE_DIR"])? {
             figment = figment.merge(Serialized::default("storage.data_dir", PathBuf::from(dir)));
         }
 
@@ -630,6 +628,13 @@ impl Config {
             probe_before_handout: config_file.ports.probe_before_handout.unwrap_or(true),
         };
         built.apply_platform_env()?;
+        if let Some(level) = &built.log_level {
+            check_log_filter("log_level", level)?;
+        }
+        if let Some(filter) = strom_types::env::var_opt("RUST_LOG") {
+            check_log_filter("RUST_LOG", &filter)?;
+        }
+        crate::auth::check_api_key_env()?;
         Ok(built)
     }
 
@@ -912,6 +917,20 @@ fn agreed_listen_port() -> anyhow::Result<Option<u16>> {
         }
     }
     Ok(found.map(|(_, port)| port))
+}
+
+/// A single word that is no level is a valid filter (a module name), but then
+/// nothing else is logged: a typo such as `inof` has to be an error.
+fn check_log_filter(name: &str, value: &str) -> anyhow::Result<()> {
+    use tracing_subscriber::filter::{EnvFilter, LevelFilter};
+    let word = value.trim();
+    let is_word = !word.contains(['=', ',', '[', ':']);
+    if (is_word && word.parse::<LevelFilter>().is_err()) || EnvFilter::try_new(value).is_err() {
+        anyhow::bail!(
+            "{name} is not a log level or filter: {value} (use error, warn, info, debug, trace, off, or module=level)"
+        );
+    }
+    Ok(())
 }
 
 fn parse_bool_env(name: &str, raw: &str) -> anyhow::Result<bool> {
@@ -1541,6 +1560,63 @@ data_dir = "{}"
             config_from_env().sap_multicast_addresses,
             vec!["239.0.0.1".to_string(), "239.0.0.2".to_string()]
         );
+    }
+
+    fn try_config_from_env() -> anyhow::Result<Config> {
+        Config::from_figment(None, None, None, None, None, None, None, None, None)
+    }
+
+    #[test]
+    #[serial]
+    fn a_wrong_yes_no_value_or_log_level_is_an_error() {
+        let state = TempDir::new().unwrap();
+        let _state = EnvGuard::set("CONFIG_DIR", state.path().to_str().unwrap());
+        for (key, wrong, right) in [
+            ("STROM_LOGGING_STRUCTURED_EVENTS", "ture", "On"),
+            ("STROM_LOGGING_INCLUDE_HIGH_FREQUENCY_EVENTS", "2", "1"),
+            ("MXL_CLEANUP_ON_EXIT", "treu", "YES"),
+            ("RUST_LOG", "inof", "INFO"),
+            ("RUST_LOG", "strom=loud", "warn,strom=debug"),
+        ] {
+            let _wrong = EnvGuard::set(key, wrong);
+            let error = try_config_from_env().unwrap_err().to_string();
+            assert!(error.contains(key), "{error}");
+            let _right = EnvGuard::set(key, right);
+            assert!(try_config_from_env().is_ok(), "{key}={right}");
+        }
+        let _level = EnvGuard::set("STROM_LOGGING_LOG_LEVEL", "inof");
+        let error = try_config_from_env().unwrap_err().to_string();
+        assert!(error.contains("log_level"), "{error}");
+    }
+
+    #[test]
+    #[serial]
+    fn state_dir_is_a_second_name_of_config_dir() {
+        let (one, other) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+        let _old = EnvGuard::set("STROM_DATA_DIR", other.path().to_str().unwrap());
+        let _state = EnvGuard::set("STATE_DIR", one.path().to_str().unwrap());
+        let _blank = EnvGuard::set("CONFIG_DIR", "");
+        let config = try_config_from_env().unwrap();
+        assert!(config.flows_path.starts_with(one.path()));
+        let _both = EnvGuard::set("CONFIG_DIR", other.path().to_str().unwrap());
+        let error = try_config_from_env().unwrap_err().to_string();
+        assert!(error.contains("STATE_DIR"), "{error}");
+    }
+
+    #[test]
+    #[serial]
+    fn api_token_is_a_second_name_of_the_api_key() {
+        let state = TempDir::new().unwrap();
+        let _state = EnvGuard::set("CONFIG_DIR", state.path().to_str().unwrap());
+        let _key = EnvGuard::remove("STROM_API_KEY");
+        let _token = EnvGuard::set("API_TOKEN", "one-value");
+        assert!(crate::auth::AuthConfig::from_env().verify_api_key("one-value"));
+        assert!(try_config_from_env().is_ok());
+        let _both = EnvGuard::set("STROM_API_KEY", "other-value");
+        let error = try_config_from_env().unwrap_err().to_string();
+        assert!(error.contains("API_TOKEN") && !error.contains("-value"));
+        let _blank = EnvGuard::set("API_TOKEN", "");
+        assert!(try_config_from_env().is_ok());
     }
 
     #[test]
