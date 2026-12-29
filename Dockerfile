@@ -410,7 +410,7 @@ ARG GIT_REVISION=unknown
 ARG MXL_REVISION=8f3f1096e804bfb822eb959cdf2fc23199a7d15d
 LABEL org.opencontainers.image.source="https://github.com/leeo86/strom" \
       org.opencontainers.image.revision="${GIT_REVISION}" \
-      org.opencontainers.image.licenses="(MIT OR Apache-2.0) AND Apache-2.0 AND MPL-2.0 AND LGPL-3.0-or-later AND GPL-2.0-or-later" \
+      org.opencontainers.image.licenses="(MIT OR Apache-2.0) AND Apache-2.0 AND MPL-2.0 AND LGPL-2.1-or-later AND LGPL-3.0-or-later AND GPL-2.0-or-later" \
       io.dmf.mxl.revision="${MXL_REVISION}"
 
 # Set environment variables

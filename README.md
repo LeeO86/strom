@@ -152,7 +152,7 @@ See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) and [docs/DEVELOPMENT.md](docs/
 
 ## License
 
-The source of Strom is MIT OR Apache-2.0. The image also has software under other licences: MXL (Apache-2.0), MPL-2.0 and LGPL-3.0-or-later libraries linked into the program, and Ubuntu's GStreamer plugins with FFmpeg and x264 (GPL-2.0-or-later). The full list is in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), the texts are in the image under `/usr/share/doc/strom`.
+The source of Strom is MIT OR Apache-2.0. The image also has software under other licences: MXL (Apache-2.0), MPL-2.0 and LGPL-3.0-or-later libraries linked statically into the program, GStreamer (LGPL-2.1-or-later), and Ubuntu's GStreamer plugins with FFmpeg and x264 (GPL-2.0-or-later). The full list is in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), the texts are in the image under `/usr/share/doc/strom`.
 
 ---
 
