@@ -243,6 +243,13 @@ pub struct PipelineManager {
     null_state_wedged: bool,
 }
 
+impl PipelineManager {
+    /// The element with this full id.
+    pub fn element(&self, id: &str) -> Option<gst::Element> {
+        self.elements.get(id).cloned()
+    }
+}
+
 /// Pipelines whose `set_state(Null)` never returned since the process started.
 /// Their thread and resources stay allocated until the process restarts.
 pub static WEDGED_PIPELINES: AtomicU64 = AtomicU64::new(0);

@@ -232,7 +232,10 @@ impl AppState {
     ///
     /// `flow-id` on `mxlsink`/`mxlsrc` is only mutable in NULL/READY, so a
     /// connection change restarts the whole Strom flow.
+    ///
+    /// Switching a sender off or on again leaves the rest of its flow alone.
     pub async fn apply_nmos_mxl(&self, command: crate::nmos::MxlApply) -> Result<(), String> {
+        use crate::blocks::builtin::mxl_switch::{self, NMOS_ENABLED};
         use strom_types::element::PropertyValue;
         use strom_types::mxl::{
             MXL_AUDIO_INPUT_ID, MXL_AUDIO_OUTPUT_ID, MXL_VIDEO_INPUT_ID, MXL_VIDEO_OUTPUT_ID,
@@ -257,7 +260,12 @@ impl AppState {
             pipelines.contains_key(&command.flow_id)
         };
 
-        if command.master_enable {
+        let is_sender = matches!(
+            command.kind,
+            crate::nmos::EndpointKind::VideoSender | crate::nmos::EndpointKind::AudioSender
+        );
+        if command.master_enable || is_sender {
+            let was_enabled;
             let changed = {
                 let mut flows = self.inner.flows.write().await;
                 let flow = flows
@@ -282,8 +290,18 @@ impl AppState {
                     Some(PropertyValue::String(value)) => value.clone(),
                     _ => String::new(),
                 };
-                let changed =
-                    current_domain != command.domain_path || current_flow != command.mxl_flow_id;
+                was_enabled = mxl_switch::is_enabled(&block.properties);
+                if command.master_enable {
+                    block.properties.remove(NMOS_ENABLED);
+                } else {
+                    block
+                        .properties
+                        .insert(NMOS_ENABLED.to_string(), PropertyValue::Bool(false));
+                }
+                let changed = !command.domain_path.is_empty()
+                    && !command.mxl_flow_id.is_empty()
+                    && (current_domain != command.domain_path
+                        || current_flow != command.mxl_flow_id);
                 if changed {
                     block.properties.insert(
                         domain_key.to_string(),
@@ -297,7 +315,8 @@ impl AppState {
                 (changed, flow.properties.ephemeral, flow.clone())
             };
             let (changed, ephemeral, flow) = changed;
-            if changed && !ephemeral {
+            let switched = was_enabled != command.master_enable;
+            if (changed || switched) && !ephemeral {
                 self.inner
                     .storage
                     .save_flow(&flow)
@@ -306,6 +325,12 @@ impl AppState {
                 self.inner.events.broadcast(StromEvent::FlowUpdated {
                     flow_id: command.flow_id,
                 });
+            }
+            if running && !(command.master_enable && was_enabled) {
+                return self.switch_mxl_output(&command).await;
+            }
+            if !command.master_enable {
+                return Ok(());
             }
             if changed && running {
                 self.stop_flow(&command.flow_id)
@@ -323,6 +348,33 @@ impl AppState {
                 .map_err(|err| err.to_string())?;
         }
         Ok(())
+    }
+
+    /// Close or open the `mxlsink` of one output block in a running flow.
+    async fn switch_mxl_output(&self, command: &crate::nmos::MxlApply) -> Result<(), String> {
+        use crate::blocks::builtin::mxl_switch;
+        // Held until the end: a stop of the flow waits.
+        let pipelines = self.inner.pipelines.read().await;
+        let Some(sink) = pipelines
+            .get(&command.flow_id)
+            .and_then(|manager| manager.element(&format!("{}:mxlsink", command.block_id)))
+        else {
+            return Err(format!("block {} has no running output", command.block_id));
+        };
+        let (on, domain, flow_id) = (
+            command.master_enable,
+            command.domain_path.clone(),
+            command.mxl_flow_id.clone(),
+        );
+        tokio::task::spawn_blocking(move || {
+            if on {
+                mxl_switch::switch_on(&sink, &domain, &flow_id)
+            } else {
+                mxl_switch::switch_off(&sink)
+            }
+        })
+        .await
+        .map_err(|err| err.to_string())?
     }
 
     /// Set the log reload handle and default filter (called once from main after init_logging).
@@ -852,6 +904,9 @@ impl AppState {
         // taken, so newness is decided under the same lock that writes it.
         let is_new = {
             let mut flows = self.inner.flows.write().await;
+            if let Some(stored) = flows.get(&flow.id) {
+                crate::blocks::builtin::mxl_switch::keep_state(&mut flow, Some(stored));
+            }
             flows.insert(flow.id, flow.clone()).is_none()
         };
 
@@ -872,6 +927,7 @@ impl AppState {
             if flows.contains_key(&flow.id) {
                 return Ok(false);
             }
+            crate::blocks::builtin::mxl_switch::keep_state(&mut flow, None);
             flows.insert(flow.id, flow.clone());
         }
 

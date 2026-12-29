@@ -51,7 +51,20 @@ If the registry answers a heartbeat with 404, for example after it restarted emp
 
 ## Activation
 
-An immediate IS-05 activation with `master_enable: true` writes the domain path and flow id onto the block and starts that Strom flow. `master_enable: false` stops the flow so the MXL writer or reader is destroyed. Changing the connection restarts the whole flow, including anything else in it.
+An immediate IS-05 activation with `master_enable: true` writes the domain path and flow id onto the block and starts that Strom flow. Changing the connection restarts the whole flow, including anything else in it.
+
+`master_enable: false` on a sender switches off only this MXL output. The writer is closed and the MXL flow goes from the disk; the other outputs and inputs of the Strom flow go on. `true` opens the same flow id again. The conversion in front of the output keeps running and its result is dropped. The state is the block property `nmos_enabled` in `flows.json`: it survives a restart and a stop of the Strom flow, also when it was sent while the flow was stopped. Only NMOS changes it. `true` starts a stopped Strom flow.
+
+Measured with two video outputs behind one `tee` and an audio output, with 0.2 s and 1 s of history. No output lost a grain, but opening a flow can make the other video output behind the same `tee` late for a moment:
+
+| Format | Other video output late by | First grain after the request |
+|---|---|---|
+| 1080p50 | up to 2 frames | 0.2 to 0.3 s |
+| 2160p50 | 6 to 18 frames (0.1 to 0.4 s) | 0.3 to 0.7 s |
+
+A reader of the other output that waits for less than this time sees a short freeze at 2160p50. In one of the 2160p50 runs the output was up to 10 frames late without any switching, so a part of this is the test host.
+
+`master_enable: false` on a receiver stops the whole Strom flow.
 
 Senders accept `auto` for both parameters. With `MXL_OUTPUT_DOMAIN_DIR` set, a sender can use only that domain, and `auto` selects it. Otherwise, with one visible domain, `auto` selects it. For a sender `null` means the same as `auto`: `/active` shows its own ids. Receivers accept `auto` for the domain only, and reject `auto` for the flow id. A receiver takes `null`, but it cannot be switched on without a flow id.
 
@@ -72,4 +85,4 @@ curl -s http://127.0.0.1:8080/x-nmos/node/v1.3/senders | head
 curl -s http://127.0.0.1:8080/x-nmos/connection/v1.2/single/senders/<id>/active
 ```
 
-`active.transport_params[0]` should show UUIDs, not `auto`, after a successful activation. `master_enable` is true only while that flow is running.
+`active.transport_params[0]` should show UUIDs, not `auto`, after a successful activation. `master_enable` is true only while that flow is running and the sender is not switched off.

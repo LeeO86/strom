@@ -4,12 +4,13 @@
 //! authentication. Controllers on the network have to be able to reach them.
 
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{ConnectInfo, Extension, State};
 use axum::http::{header, HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
 use serde_json::{json, Value};
+use std::net::SocketAddr;
 use tower_http::cors::{Any, CorsLayer};
 
 use super::node::NmosNode;
@@ -66,13 +67,18 @@ async fn dispatch(
     method: Method,
     uri: Uri,
     _headers: HeaderMap,
+    client: Option<Extension<ConnectInfo<SocketAddr>>>,
     body: Bytes,
 ) -> Response {
     let path = uri.path();
     if path.is_empty() || path == "/" {
         return json_response(200, api_root());
     }
-    match node.dispatch(method.as_str(), path, &body).await {
+    let client = client.map_or_else(
+        || "unknown".to_string(),
+        |Extension(ConnectInfo(address))| address.ip().to_string(),
+    );
+    match node.dispatch(method.as_str(), path, &body, &client).await {
         Ok((status, value)) => json_response(status, value),
         Err((status, value)) => json_response(status, value),
     }

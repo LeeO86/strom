@@ -657,6 +657,14 @@ impl PropertyInspector {
                 }
             }
 
+            // An MXL output that an NMOS controller switched off (IS-05 master_enable)
+            if matches!(
+                block.properties.get("nmos_enabled"),
+                Some(PropertyValue::Bool(false))
+            ) {
+                ui.colored_label(egui::Color32::YELLOW, "Off by NMOS: this output writes no flow");
+            }
+
             // Open WHEP Player button for WHEP Output blocks
             if definition.id == "builtin.whep_output" {
                 // Get endpoint_id from runtime_data (set when flow starts)

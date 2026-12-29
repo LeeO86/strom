@@ -442,7 +442,8 @@ impl BlockBuilder for MxlVideoOutputBuilder {
         }
         configure_mxl_sink_clock(&sink, properties);
 
-        let mut elements = vec![(q_id.clone(), queue), (sink_id.clone(), sink)];
+        let enabled = super::mxl_switch::is_enabled(properties);
+        let mut elements = vec![(q_id.clone(), queue), (sink_id.clone(), sink.clone())];
         let mut links = Vec::new();
 
         match backend {
@@ -458,6 +459,7 @@ impl BlockBuilder for MxlVideoOutputBuilder {
                     download.set_property("colorimetry-override", colorimetry.as_str());
                 }
                 download.set_property("full-range", full_range);
+                let before = download.clone();
                 elements.insert(1, (dl_id.clone(), download));
                 links.push((
                     ElementPadRef::pad(&q_id, "src"),
@@ -467,6 +469,7 @@ impl BlockBuilder for MxlVideoOutputBuilder {
                     ElementPadRef::pad(&dl_id, "src"),
                     ElementPadRef::pad(&sink_id, "sink"),
                 ));
+                super::mxl_switch::install(&before, &sink, enabled);
             }
             _ => {
                 let conv_id = format!("{instance_id}:videoconvert");
@@ -485,6 +488,7 @@ impl BlockBuilder for MxlVideoOutputBuilder {
                     .build()
                     .map_err(|e| BlockBuildError::ElementCreation(format!("capsfilter: {e}")))?;
                 elements.insert(1, (conv_id.clone(), conv));
+                let before = cf.clone();
                 elements.insert(2, (cf_id.clone(), cf));
                 links.push((
                     ElementPadRef::pad(&q_id, "src"),
@@ -498,6 +502,7 @@ impl BlockBuilder for MxlVideoOutputBuilder {
                     ElementPadRef::pad(&cf_id, "src"),
                     ElementPadRef::pad(&sink_id, "sink"),
                 ));
+                super::mxl_switch::install(&before, &sink, enabled);
             }
         }
 
@@ -656,6 +661,7 @@ impl BlockBuilder for MxlAudioOutputBuilder {
             set_if_present(&sink, "group-hint", group_hint);
         }
         configure_mxl_sink_clock(&sink, properties);
+        super::mxl_switch::install(&conv, &sink, super::mxl_switch::is_enabled(properties));
 
         Ok(BlockBuildResult {
             elements: vec![
