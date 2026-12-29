@@ -140,6 +140,11 @@ jobs:
       - name: Run Clippy on backend
         run: cargo clippy --package strom --package gst-plugin-v210gl --all-targets --features efp,mxl,nvidia -- -D warnings
 
+      # The release and Windows builds have no mxl feature. Without this step an
+      # error there shows only after the tag.
+      - name: Check the backend without MXL
+        run: cargo clippy --package strom --all-targets -- -D warnings
+
       - name: Run tests on backend
         run: cargo test --package strom --package gst-plugin-v210gl --features efp,mxl,nvidia
         env:

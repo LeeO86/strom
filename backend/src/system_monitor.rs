@@ -17,7 +17,9 @@ use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
 #[cfg(target_os = "macos")]
 use crate::thread_handle::ThreadHandle;
 use crate::thread_registry::ThreadRegistry;
-use strom_types::{GlRendererInfo, GpuStats, SystemStats, ThreadCpuStats, ThreadStats};
+#[cfg(feature = "nvidia")]
+use strom_types::GpuStats;
+use strom_types::{GlRendererInfo, SystemStats, ThreadCpuStats, ThreadStats};
 
 #[cfg(feature = "nvidia")]
 use std::process::Command;

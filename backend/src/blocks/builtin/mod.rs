@@ -23,9 +23,9 @@ pub mod meter;
 pub mod mixer;
 pub mod mpegtssrt;
 pub mod mpegtssrt_input;
-#[cfg(feature = "mxl")]
+// Always built: the flow start and NMOS use its domain checks. Only the blocks
+// need the `mxl` feature.
 pub mod mxl;
-#[cfg(feature = "mxl")]
 mod mxl_reopen;
 pub mod mxl_switch;
 pub mod ndi;
