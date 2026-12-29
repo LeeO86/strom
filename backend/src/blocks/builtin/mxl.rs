@@ -250,6 +250,9 @@ fn colorimetry_enum_values() -> Vec<EnumValue> {
     ]
 }
 
+/// Frames that may wait in front of a video output.
+const QUEUED_FRAMES: u32 = 8;
+
 fn make_queue(id: &str) -> Result<gst::Element, BlockBuildError> {
     gst::ElementFactory::make("queue")
         .name(id)
@@ -440,6 +443,10 @@ impl BlockBuilder for MxlVideoOutputBuilder {
 
         let q_id = format!("{instance_id}:queue");
         let queue = make_queue(&q_id)?;
+        // The default of 10 MB is less than one 2160p frame: a slow write then holds
+        // up the other branches of a tee.
+        queue.set_property("max-size-bytes", 0u32);
+        queue.set_property("max-size-buffers", QUEUED_FRAMES);
         let sink_id = format!("{instance_id}:mxlsink");
         let sink = gst::ElementFactory::make("mxlsink")
             .name(&sink_id)

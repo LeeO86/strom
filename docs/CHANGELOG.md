@@ -25,6 +25,8 @@ All notable changes to the Strom GStreamer Flow Engine project.
 - A warning in the log when two NMOS senders have the same label.
 
 ### Fixed
+- A slow MXL video output holds up the other branches of a `tee` less: up to 8 frames wait in front of it. Before, the limit was 10 MB, less than one 2160p frame.
+- Two changes of flows at the same time no longer fail with "No such file or directory" or lose one of them.
 - The first NMOS "on" to a running output that names no domain does not restart the Strom flow any more.
 - IS-05: a sender takes `null` for the domain and flow id as its own ids. Before, `master_enable: true` with `null` failed with 500, and `/active` lost the ids. An activation that cannot be resolved answers 400, not 500.
 

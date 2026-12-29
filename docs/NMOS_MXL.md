@@ -55,14 +55,17 @@ An immediate IS-05 activation with `master_enable: true` writes the domain path 
 
 `master_enable: false` on a sender switches off only this MXL output. The writer is closed and the MXL flow goes from the disk; the other outputs and inputs of the Strom flow go on. `true` opens the same flow id again. The conversion in front of the output keeps running and its result is dropped. The state is the block property `nmos_enabled` in `flows.json`: it survives a restart and a stop of the Strom flow, also when it was sent while the flow was stopped. Only NMOS changes it. `true` starts a stopped Strom flow.
 
-Measured with two video outputs behind one `tee` and an audio output, with 0.2 s and 1 s of history. No output lost a grain, but opening a flow can make the other video output behind the same `tee` late for a moment:
+When a switch fails, the answer is an error and the output keeps the state it had; send the request again. A switch that takes longer than 10 s counts as failed.
 
-| Format | Other video output late by | First grain after the request |
-|---|---|---|
-| 1080p50 | up to 2 frames | 0.2 to 0.3 s |
-| 2160p50 | 6 to 18 frames (0.1 to 0.4 s) | 0.3 to 0.7 s |
+Measured with two video outputs behind one `tee` and an audio output:
 
-A reader of the other output that waits for less than this time sees a short freeze at 2160p50. In one of the 2160p50 runs the output was up to 10 frames late without any switching, so a part of this is the test host.
+| Format | History | Other video output late by | First grain after the request |
+|---|---|---|---|
+| 1080p50 | 0.2 s and 1 s | up to 2 frames | 0.2 to 0.3 s |
+| 2160p50 | 0.2 s | up to 3 frames | 0.3 s |
+| 2160p50 | 1 s | up to 2 frames | 0.6 to 0.7 s |
+
+Without a switch it is up to 2 or 3 frames late too. Up to 8 frames wait in front of each video output, so that slow first writes to a new flow do not hold up the others. This needs up to 133 MB for each 2160p output (UYVY), but only while the output is behind.
 
 `master_enable: false` on a receiver stops the whole Strom flow.
 
