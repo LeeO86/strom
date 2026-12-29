@@ -1077,6 +1077,28 @@ impl AppState {
         if let Some(node) = self.nmos() {
             if let Err(err) = crate::nmos::prepare_output_domain(node.settings()) {
                 error!("MXL output domain: {err}");
+                if !crate::blocks::builtin::mxl::outputs(&flow).is_empty() {
+                    return Err(PipelineError::InvalidFlow(format!(
+                        "MXL output domain: {err}"
+                    )));
+                }
+            }
+        }
+        if let Some(own) = crate::blocks::builtin::mxl::own_output_domain() {
+            if let Some((element, domain)) =
+                crate::blocks::builtin::mxl::foreign_output(&flow, &own)
+            {
+                let error = PipelineError::InvalidProperty {
+                    element,
+                    property: "domain".to_string(),
+                    reason: format!(
+                        "an MXL output may write only to the own output domain {} (MXL_OUTPUT_DOMAIN_DIR), not to {domain}. Set the domain of this output to {}",
+                        own.display(),
+                        own.display()
+                    ),
+                };
+                error!("Flow {} ({id}) is not started: {error}", flow.name);
+                return Err(error);
             }
         }
 

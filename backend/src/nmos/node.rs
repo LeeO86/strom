@@ -149,6 +149,8 @@ impl Endpoint {
 
 struct Model {
     node_id: Uuid,
+    /// The only domain that senders may use, when the function has its own one.
+    own_domain: Option<MxlDomain>,
     endpoints: HashMap<String, Endpoint>,
     domains: Vec<MxlDomain>,
     /// Labels that more than one sender has, as last logged.
@@ -190,11 +192,22 @@ impl NmosNode {
         let node_id = ensure_node_id(&settings);
         let host = advertise_host(&settings);
         let hostname = hostname_string();
+        let own_domain = settings
+            .output_domain_dir
+            .clone()
+            .zip(settings.output_domain_id)
+            .map(|(path, id)| MxlDomain {
+                id,
+                label: settings.label.clone(),
+                description: String::new(),
+                path,
+            });
         Self {
             inner: Arc::new(Inner {
                 settings,
                 model: Mutex::new(Model {
                     node_id,
+                    own_domain,
                     endpoints: HashMap::new(),
                     domains: Vec::new(),
                     shared_labels: Vec::new(),
@@ -492,6 +505,14 @@ impl Model {
         self.shared_labels = shared;
     }
 
+    /// The domains that an endpoint may use.
+    fn domains_for(&self, is_sender: bool) -> Vec<MxlDomain> {
+        match &self.own_domain {
+            Some(own) if is_sender => vec![own.clone()],
+            _ => self.domains.clone(),
+        }
+    }
+
     fn sync_flows(&mut self, flows: &[Flow]) {
         let mut seen = HashSet::new();
         for flow in flows {
@@ -502,7 +523,12 @@ impl Model {
                 let key = endpoint_key(flow.id, &block.id);
                 seen.insert(key.clone());
                 let configured = configured_flow_id(block, kind);
-                let path = prop_string(&block.properties, "domain");
+                let mut path = prop_string(&block.properties, "domain");
+                if let (Some(own), true, true) =
+                    (&self.own_domain, kind.is_sender(), path.is_empty())
+                {
+                    path = own.path.display().to_string();
+                }
                 let label = block
                     .name
                     .clone()
@@ -567,7 +593,8 @@ impl Model {
             return Err(api_error(404, "sender or receiver not found"));
         }
         let mut updated = clone_connection(endpoint);
-        apply_patch_fields(&mut updated, is_sender, patch, &self.domains)
+        let domains = self.domains_for(is_sender);
+        apply_patch_fields(&mut updated, is_sender, patch, &domains)
             .map_err(|err| api_error(400, &err))?;
         let immediate = patch_is_immediate(patch).map_err(|err| api_error(400, &err))?;
         if !immediate {
@@ -583,15 +610,20 @@ impl Model {
         }
 
         let resolved =
-            resolve_activation(&mut updated, &self.domains).map_err(|err| api_error(400, &err))?;
+            resolve_activation(&mut updated, &domains).map_err(|err| api_error(400, &err))?;
         let domain_path = match resolved.domain {
-            Some(domain_id) => self
-                .domains
+            // Switching off does not use the domain.
+            Some(domain_id) if resolved.master_enable => domains
                 .iter()
                 .find(|domain| domain.id == domain_id)
                 .map(|domain| domain.path.display().to_string())
-                .ok_or_else(|| api_error(500, "resolved MXL domain is not mounted"))?,
-            None => String::new(),
+                .ok_or_else(|| {
+                    api_error(
+                        400,
+                        &format!("mxl_domain_id {domain_id} is not a domain this endpoint can use"),
+                    )
+                })?,
+            _ => String::new(),
         };
         let mxl_flow_id = resolved.flow.map(|id| id.to_string()).unwrap_or_default();
         let command = if resolved.master_enable || updated.running {
@@ -679,7 +711,7 @@ impl Model {
         match leaf {
             "staged" => Ok((200, staged_json(endpoint))),
             "active" => Ok((200, active_json(endpoint))),
-            "constraints" => Ok((200, constraints_json(&self.domains))),
+            "constraints" => Ok((200, constraints_json(&self.domains_for(is_sender)))),
             "transporttype" => Ok((200, json!("urn:x-nmos:transport:mxl"))),
             "transportfile" if is_sender => Err(api_error(
                 404,

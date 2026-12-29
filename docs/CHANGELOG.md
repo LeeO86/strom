@@ -5,6 +5,9 @@ All notable changes to the Strom GStreamer Flow Engine project.
 ## [Unreleased]
 
 ### Changes to know before the update
+- When `MXL_OUTPUT_DOMAIN_DIR` is set, MXL outputs may write only to that domain. **A stored flow with an MXL output to another domain does not start any more**, also not by itself after the update. The error names the output and the domain to set. Check the "Domain" of every MXL Video Output and MXL Audio Output before the update. Reason: an output also runs the MXL clean-up in its domain, which can remove flows of other functions. An `mxlsink` element without a block follows the same rule. Inputs still read from any domain.
+- With `MXL_OUTPUT_DOMAIN_DIR` set, an MXL output without a domain writes to that directory. Before, it wrote to `/dev/shm/mxl`.
+- With `MXL_OUTPUT_DOMAIN_DIR` set, IS-05 offers only the own domain for senders and refuses another one with 400. `auto` and `null` select it, also for a sender whose block still names another domain.
 - `API_TOKEN` is now a second name of `STROM_API_KEY`. It was ignored before: where it is set, `/api` and the web UI now ask for a login. `/livez`, `/readyz`, `/metrics` and `/x-nmos` stay open.
 - `STATE_DIR` is now a second name of `CONFIG_DIR`. It was ignored before: where it is set, Strom now reads and writes its flows there.
 - `CONFIG_DIR` now works in the image. Before, the `STROM_DATA_DIR=/config` of the image won, and the state stayed in `/config`. If you set another directory, move `flows.json`, `blocks.json` and the other state files there first.
