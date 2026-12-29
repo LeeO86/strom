@@ -4,9 +4,9 @@ How this fork of Strom meets the media function contract. It covers what the for
 
 | Id (MF-) | State | Note |
 |---|---|---|
-| CFG-1, 2, 4, 5 | met (code) | Environment, then `.strom.toml`, then default. An invalid value exits with 78 and names the setting. Table in [SPECIFICATION.md](../SPECIFICATION.md) |
+| CFG-1, 2, 4, 5 | met (code) | Environment, then `.strom.toml`, then default. An invalid value exits with 78 and names the setting, also for yes/no values and the log level (unit test). Table in [SPECIFICATION.md](../SPECIFICATION.md) |
 | CFG-3, 7 | not checked | |
-| CFG-6 | gap | Standard names work for NMOS, MXL and the port. The state directory is `CONFIG_DIR`, not `STATE_DIR`. `API_TOKEN` is not known (`STROM_API_KEY`) |
+| CFG-6 | met (unit test) | Standard names work for NMOS, MXL, the port, the state directory (`STATE_DIR`, older `CONFIG_DIR`) and the API token (`API_TOKEN`, older `STROM_API_KEY`) |
 | CFG-8 | gap | Starts without internet. Registry calls go through `HTTP_PROXY` if it is set without `NO_PROXY`; put the registry address in `NO_PROXY` |
 | CFG-9 | met (code) | Ids, labels of the node, address and port come from the environment only |
 | MXL-1 | gap | Scan with mirrors and later domains works. Two directories with one id: the inputs take the live one (tested), the IS-05 domain list shows only one of them |
@@ -20,7 +20,7 @@ How this fork of Strom meets the media function contract. It covers what the for
 | MXL-10 | gap | The flows depend on what the operator builds. No table of the memory needed |
 | MXL-11 | not checked | Commit size hint against the real commits |
 | MXL-12 | met (tested) | See [NMOS_MXL.md](NMOS_MXL.md), "When a source goes away". Not when the source returns with another format, nor when it is more than 500 ms away from TAI. A mixer can repeat the last picture |
-| MXL-13 | gap | Tolerated, but only `strom_mxl_input_reopens_total` counts, for all inputs together |
+| MXL-13 | gap | Tolerated, but only `strom_mxl_input_reopens_total` counts, for all inputs together. `mxlsrc` does not tell how many grains or samples it missed |
 | MXL-14 | not checked | |
 | MXL-15, 17 | met (code) | Pinned commit in the `Dockerfile`, image label `io.dmf.mxl.revision` |
 | MXL-16 | gap | Built with MXL v1.1.0 (8f3f1096). Reads flows of 218ddaa (tested); the memory layout is the same |
@@ -31,7 +31,7 @@ How this fork of Strom meets the media function contract. It covers what the for
 | TIM-5 | gap | Depends on the flow. One measured value in [HARDWARE_REQUIREMENTS.md](HARDWARE_REQUIREMENTS.md) |
 | NMOS-1, 2 | met (tested) | |
 | NMOS-3, 4, 5, 6, 7 | met (unit test, code) | Ids come from the seed, the Strom flow id and the block id |
-| NMOS-8, 10 | gap | The group hint is a block property and empty by default. Default labels are the same for all blocks of one kind |
+| NMOS-8, 10 | gap | The group hint is a block property and empty by default. Default labels are the same for all blocks of one kind; two senders with one label give a warning in the log |
 | NMOS-9 | met (code) | Label = name of the block |
 | NMOS-11 | gap | Sent with the next heartbeat (up to 5 s). No warning in the UI |
 | NMOS-12 | documented | Ports come from operator state: they can be connected live, not planned before the start |
@@ -68,7 +68,7 @@ How this fork of Strom meets the media function contract. It covers what the for
 | EXP-5 | not checked | |
 | API-1, 5 | gap | OpenAPI document, but most paths are `/api/...` without a version. The version is in the API |
 | API-2, 3 | not checked | |
-| API-4 | gap | `STROM_API_KEY` instead of `API_TOKEN` |
+| API-4 | met (unit test) | `API_TOKEN` or `STROM_API_KEY` |
 | OBS-1, 2, 11 | met (tested) | |
 | OBS-3, 4 | met (code) | |
 | OBS-5, 6, 7, 8 | gap | No version, timing, scheduling or per-port loss metric |
@@ -87,6 +87,6 @@ How this fork of Strom meets the media function contract. It covers what the for
 | CON-1 to 4, PLT-1 to 11 | does not apply | Rules about this table and for the platform |
 | REL-1 to 4 | met (code) | |
 | REL-5 | gap | Unit tests cover deregistration and ids, not the whole container |
-| REL-6 | gap | No list of the licences of bundled software |
+| REL-6 | met (code) | [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md), made by `docker/third-party.sh`; licence texts in the image |
 | REL-7 | met for what the fork adds | |
 | REL-8, 9 | not checked | |
