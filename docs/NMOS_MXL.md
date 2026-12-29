@@ -55,7 +55,7 @@ An immediate IS-05 activation with `master_enable: true` writes the domain path 
 
 `master_enable: false` on a sender switches off only this MXL output. The writer is closed and the MXL flow goes from the disk; the other outputs and inputs of the Strom flow go on. `true` opens the same flow id again. The conversion in front of the output keeps running and its result is dropped. The state is the block property `nmos_enabled` in `flows.json`: it survives a restart and a stop of the Strom flow, also when it was sent while the flow was stopped. Only NMOS changes it. `true` starts a stopped Strom flow.
 
-When a switch fails, the answer is an error and the output keeps the state it had; send the request again. A switch that takes longer than 10 s counts as failed.
+When a switch fails, the answer is an error and the output keeps the state it had; send the request again. A switch that takes longer than 10 s counts as failed too, but it can still finish later; send the request again then as well.
 
 Measured with two video outputs behind one `tee` and an audio output:
 

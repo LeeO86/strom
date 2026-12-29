@@ -112,7 +112,7 @@ fn two_outputs() -> Flow {
             element_type: "videotestsrc".to_string(),
             properties: HashMap::from([("is-live".to_string(), PropertyValue::Bool(true))]),
             pad_properties: HashMap::new(),
-            position: (0.0, 0.0).into(),
+            position: (0.0, 0.0),
         });
         flow.blocks.push(BlockInstance {
             id: id.to_string(),
